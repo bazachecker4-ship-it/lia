@@ -1,0 +1,6 @@
+{
+  "name": "NEXUS AI VISION",
+  "description": "Мультимодальный пространственный AI-ассистент с анализом видеопотока в реальном времени, голосовым взаимодействием через Gemini Live API, HUD-распознаванием объектов и поддержкой 3D/WebXR.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
