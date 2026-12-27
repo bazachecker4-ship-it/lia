@@ -14,13 +14,14 @@ import {
   transcribeAudioOnly,
 } from './server/geminiProxy.ts';
 import { sessionStore } from './server/sessionStore.ts';
+import { mountPersonalCore } from './server/personalCore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT = Number(process.env.PORT) || 8080;
 
   app.set('trust proxy', true);
   app.use((_req, res, next) => {
@@ -28,6 +29,7 @@ async function startServer() {
     next();
   });
   app.use(express.json({ limit: '12mb' }));
+  mountPersonalCore(app);
 
   // Health & AI capability status (never exposes actual API key)
   app.get('/api/health', (_req, res) => {
