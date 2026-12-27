@@ -240,6 +240,23 @@ async function startServer() {
       res.json(result);
     } catch (err) {
       const formatted = formatGeminiError(err);
+      if ((formatted.status === 429 || formatted.status === 403 || formatted.status === 503) && process.env.OPENROUTER_API_KEY && !req.body?.audioBase64) {
+        try {
+          const result = await chatWithOpenRouter({
+            message: typeof req.body?.message === 'string' ? req.body.message : '',
+            history: req.body?.history,
+            imageBase64: req.body?.imageBase64,
+            memoryContext: isCoreSessionAuthorized(req) ? await getMemoryPromptContext() : '',
+            trackedObjects: req.body?.trackedObjects,
+            spatialCoords: req.body?.spatialCoords,
+            loadedModels: req.body?.loadedModels,
+          });
+          res.json({ ...result, fallbackReason: formatted.code });
+          return;
+        } catch {
+          // Preserve the original Gemini error if the free fallback is also unavailable.
+        }
+      }
       res.status(formatted.status).json({ error: formatted.message, code: formatted.code });
     }
   });
