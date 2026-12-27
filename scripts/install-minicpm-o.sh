@@ -7,6 +7,7 @@ MODEL_DIR="$ROOT/models/minicpm-o-4.5-gguf"
 REPO="https://github.com/ggml-org/llama.cpp.git"
 FORCE=0
 CHECK_ONLY=0
+AUTO_MODE=0
 
 usage() {
   cat <<'EOF'
@@ -18,6 +19,7 @@ Usage:
 Options:
   --check-only  Detect RAM, disk and NVIDIA VRAM; do not install/download.
   --force       Continue despite resource warnings (not recommended).
+  --auto        Non-interactive first-start installation; warns but attempts CPU fallback.
 
 The script builds llama.cpp and downloads the official Q4_K_M language GGUF
 plus the F16 vision projector. It does not install NVIDIA drivers or change
@@ -29,6 +31,7 @@ while (($#)); do
   case "$1" in
     --check-only) CHECK_ONLY=1 ;;
     --force) FORCE=1 ;;
+    --auto) FORCE=1; AUTO_MODE=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
