@@ -49,3 +49,13 @@ Optional X-LIA-Owner header scopes records to an owner identifier. If omitted, t
 6. Verify /api/health and /api/core/health, then test authenticated memory CRUD.
 
 The BasicDeploy Free account currently associated with this workspace has three containers already allocated, a 256 MB memory limit, and no Always-On add-on available. The app has therefore not been deployed from this branch. Do not overwrite or delete another container to make room without an explicit container selection.
+
+## Local-first assistant and Cardboard stereo
+
+- Browser-side COCO-SSD is loaded and warmed at application startup. The UI reports model preparation progress; model assets are reused from the browser HTTP cache when available.
+- Local object tracking remains active independently of cloud calls and updates HUD markers at the device-adaptive inference cadence.
+- If `MINICPM_BASE_URL` is configured and `LIA_LOCAL_MODEL_FIRST` is not set to `false`, text/image chat and camera analysis are routed to that local/self-hosted OpenAI-compatible MiniCPM endpoint before Gemini.
+- Gemini Live remains on `gemini-4-live`, the legacy BidiGenerateContent model retained for Free-tier projects. A comma/semicolon-separated `GEMINI_API_KEYS` pool is tried on Live session startup; quota/auth errors rotate the active key. Only newly rotated keys should be configured.
+- `openrouter/free` is used only as an optional free-model HTTP fallback. It does not provide Gemini Live duplex audio.
+- Cardboard mode renders separate left/right eye canvases. Object, OCR and HUD labels receive depth-dependent parallax and distance-based sizing. With a single camera, depth is an approximate monocular prior unless an external calibrated depth source is supplied; it is not true measured stereo depth and should not be used for physical measurements.
+- BasicDeploy Free has no GPU allocation suitable for MiniCPM-o 4.5. The MiniCPM endpoint must run on a separate GPU host or on a capable local machine reachable from the deployed server.
