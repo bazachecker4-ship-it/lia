@@ -124,6 +124,48 @@ async function startServer() {
         return;
       }
 
+      if (!isApiKeyConfigured() && process.env.OPENROUTER_API_KEY) {
+        const startedAt = Date.now();
+        const memoryContext = isCoreSessionAuthorized(req) ? await getMemoryPromptContext() : '';
+        const vision = await chatWithOpenRouter({
+          message: 'Проанализируй изображение с камеры. Верни только JSON без Markdown с полями sceneSummary (строка), environmentType (строка), attentionPrompt (строка), detectedActions (массив строк), gestures (массив строк), objects (массив объектов с label, category, confidence, description и bbox{x,y,width,height} в диапазоне 0..1), ocrBlocks (массив объектов с text, confidence и bbox{x,y,width,height}). Не добавляй объекты, которых точно не видно. Указывай только уверенность от 0.70.',
+          imageBase64,
+          memoryContext,
+        });
+        let parsed: any = {};
+        try {
+          const raw = vision.text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+          parsed = JSON.parse(raw);
+        } catch {
+          parsed = { sceneSummary: vision.text };
+        }
+        const now = Date.now();
+        const clamp = (value: unknown) => Math.max(0, Math.min(1, Number(value) || 0));
+        const objects = Array.isArray(parsed.objects) ? parsed.objects.slice(0, 20).filter((item: any) => item && typeof item.label === 'string' && Number(item.confidence) >= 0.7).map((item: any, index: number) => {
+          const bbox = { x: clamp(item.bbox?.x), y: clamp(item.bbox?.y), width: clamp(item.bbox?.width), height: clamp(item.bbox?.height) };
+          return {
+            id: `or_${now}_${index}`, label: item.label.slice(0, 100), category: String(item.category || 'unknown').slice(0, 60),
+            confidence: clamp(item.confidence), bbox, center: { x: clamp(bbox.x + bbox.width / 2), y: clamp(bbox.y + bbox.height / 2) },
+            description: String(item.description || '').slice(0, 500), firstSeenAt: now, lastSeenAt: now, observationCount: 1,
+            history: [{ timestamp: now, note: 'OpenRouter vision analysis', confidence: clamp(item.confidence) }],
+          };
+        }) : [];
+        const ocrBlocks = Array.isArray(parsed.ocrBlocks) ? parsed.ocrBlocks.slice(0, 20).filter((item: any) => item && typeof item.text === 'string').map((item: any) => ({
+          text: item.text.slice(0, 500), confidence: clamp(item.confidence),
+          bbox: { x: clamp(item.bbox?.x), y: clamp(item.bbox?.y), width: clamp(item.bbox?.width), height: clamp(item.bbox?.height) },
+        })) : [];
+        res.json({
+          timestamp: now, model: vision.modelUsed,
+          sceneSummary: String(parsed.sceneSummary || 'Кадр получен, значимые объекты не выделены.').slice(0, 300),
+          environmentType: String(parsed.environmentType || 'Не определено').slice(0, 60),
+          attentionPrompt: typeof parsed.attentionPrompt === 'string' ? parsed.attentionPrompt.slice(0, 180) : undefined,
+          detectedActions: Array.isArray(parsed.detectedActions) ? parsed.detectedActions.filter((v: unknown) => typeof v === 'string').slice(0, 8) : [],
+          gestures: Array.isArray(parsed.gestures) ? parsed.gestures.filter((v: unknown) => typeof v === 'string').slice(0, 6) : [],
+          ocrBlocks, objects, commands: [], latencyMs: Date.now() - startedAt,
+        });
+        return;
+      }
+
       const memoryContext = isCoreSessionAuthorized(req) ? await getMemoryPromptContext() : '';
       const result = await analyzeFrame({
         imageBase64,
