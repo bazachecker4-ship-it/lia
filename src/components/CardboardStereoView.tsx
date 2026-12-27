@@ -21,9 +21,9 @@ function estimateDepth(boxHeight: number, measured?: number): number {
 export const CardboardStereoView: React.FC<CardboardStereoViewProps> = ({ videoRef, active }) => {
   const leftRef = useRef<EyeCanvas>(null);
   const rightRef = useRef<EyeCanvas>(null);
-  const { trackedObjects, yoloState, cameraActualResolution } = useNexusStore();
-  const objectsRef = useRef({ trackedObjects, yoloState, cameraActualResolution });
-  objectsRef.current = { trackedObjects, yoloState, cameraActualResolution };
+  const { trackedObjects, yoloState, cameraActualResolution, ocrBlocks, hudCommands } = useNexusStore();
+  const objectsRef = useRef({ trackedObjects, yoloState, cameraActualResolution, ocrBlocks, hudCommands });
+  objectsRef.current = { trackedObjects, yoloState, cameraActualResolution, ocrBlocks, hudCommands };
 
   useEffect(() => {
     if (!active) return;
@@ -123,6 +123,37 @@ export const CardboardStereoView: React.FC<CardboardStereoViewProps> = ({ videoR
         ctx.fillText(tag, visibleX + 5, tagY + 10 * labelScale, tagW - 8);
         ctx.restore();
       }
+      for (let index = 0; index < state.ocrBlocks.slice(0, 8).length; index++) {
+        const item = state.ocrBlocks[index];
+        const depth = 2.2;
+        const disparity = clamp((0.064 * w * 1.12) / depth, 1, 46);
+        const px = item.bbox.x * (video?.videoWidth || w) * scale - cropX + eye * disparity * 0.5;
+        const py = item.bbox.y * (video?.videoHeight || h) * scale - cropY;
+        ctx.save();
+        ctx.font = '9px ui-monospace, monospace';
+        ctx.fillStyle = 'rgba(2,18,12,.82)';
+        ctx.fillRect(clamp(px, 2, w - 140), clamp(py, 14, h - 14), Math.min(136, ctx.measureText(item.text).width + 8), 13);
+        ctx.fillStyle = '#6ee7b7';
+        ctx.fillText(item.text.slice(0, 42), clamp(px, 6, w - 136), clamp(py + 10, 24, h - 4), 128);
+        ctx.restore();
+      }
+
+      for (const command of state.hudCommands.slice(0, 6)) {
+        const position = command.position || (command.bbox ? { x: command.bbox.x + command.bbox.width / 2, y: command.bbox.y + command.bbox.height / 2, z: 2 } : null);
+        if (!position || !command.label) continue;
+        const depth = clamp(position.z || 2.5, 0.65, 8);
+        const disparity = clamp((0.064 * w * 1.12) / depth, 1, 46);
+        const px = position.x * w + eye * disparity * 0.5;
+        const py = position.y * h;
+        ctx.save();
+        ctx.font = '600 10px ui-monospace, monospace';
+        ctx.fillStyle = 'rgba(30,20,4,.84)';
+        ctx.fillRect(clamp(px, 4, w - 150), clamp(py, 16, h - 18), 146, 16);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillText(command.label.slice(0, 34), clamp(px + 5, 9, w - 145), clamp(py + 11, 27, h - 7), 136);
+        ctx.restore();
+      }
+
       if (time - previousTime > 500) {
         for (const key of smoothedDepth.keys()) if (!seen.has(key)) smoothedDepth.delete(key);
       }
