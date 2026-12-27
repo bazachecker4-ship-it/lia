@@ -110,9 +110,14 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
   const [geminiKeysInput, setGeminiKeysInput] = React.useState('');
   const [geminiKeyStatus, setGeminiKeyStatus] = React.useState('');
   const [modelLoad, setModelLoad] = React.useState({ progress: 0, label: 'Локальная модель ожидает запуска' });
+  const [miniCpmReady, setMiniCpmReady] = React.useState<boolean | null>(null);
 
   React.useEffect(() => {
     memoryEngine.syncWithServer().then(() => setCoreConnected(memoryEngine.isDurableConnected()));
+    fetch('/api/core/providers').then((response) => response.ok ? response.json() : null).then((data) => {
+      const provider = data?.providers?.find((item: { id?: string; available?: boolean }) => item.id === 'minicpm-o');
+      setMiniCpmReady(Boolean(provider?.available));
+    }).catch(() => setMiniCpmReady(false));
     return yoloEngine.subscribePreload((progress, label) => setModelLoad({ progress, label }));
   }, []);
 
@@ -757,6 +762,15 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                   <span className="text-[10px] text-slate-400" role="status">{geminiKeyStatus}</span>
                 </div>
               </form>
+            </div>
+            <div className="md:col-span-2 space-y-2 p-3 bg-slate-950/90 border border-violet-500/30 rounded-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-violet-200">MiniCPM-o 4.5 · локальная модель на ПК</span>
+                <span className={miniCpmReady ? 'text-emerald-300' : 'text-amber-300'}>{miniCpmReady === null ? 'Проверка…' : miniCpmReady ? 'Endpoint подключён' : 'Endpoint не настроен'}</span>
+              </div>
+              <p className="text-[11px] text-slate-400">Установка и скачивание выполняются на компьютере, не в браузере и не в BasicDeploy. Для LIA, запущенной на том же ПК, укажи MINICPM_BASE_URL=http://127.0.0.1:8081/v1 в серверном .env. Для облачной версии нужен защищённый частный туннель до ПК.</p>
+              <a href="https://github.com/bazachecker4-ship-it/lia/blob/feature/lia-personal-core-basicdeploy/docs/LOCAL_MINICPM_SETUP.md" target="_blank" rel="noreferrer" className="inline-flex px-3 py-2 border border-violet-400/40 text-violet-200 rounded text-[11px]">Инструкция по установке MiniCPM на Linux</a>
+              <span className="block text-[10px] text-slate-500">На Quadro 1000M с 2 ГБ VRAM полноценный realtime-режим не поддерживается; доступен только экспериментальный CPU-путь при достаточной RAM.</span>
             </div>
             <div className="space-y-3 p-3 bg-slate-900/80 border border-slate-800 rounded-lg">
               <div className="flex items-center justify-between">
