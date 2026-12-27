@@ -22,6 +22,31 @@ const providerCatalog = [
   { id: 'minicpm-o', label: 'MiniCPM-o 4.5', transport: 'http', realtimeAudio: false, vision: true, available: Boolean(process.env.MINICPM_BASE_URL), note: 'Удалённый inference endpoint. Не запускается внутри веб-контейнера.' },
 ] as const;
 
+let runtimeMiniCpmEndpoint: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  hardware: Record<string, string | number>;
+  registeredAt: number;
+} | null = null;
+
+function getMiniCpmConfig() {
+  return runtimeMiniCpmEndpoint || {
+    baseUrl: process.env.MINICPM_BASE_URL || '',
+    apiKey: process.env.MINICPM_API_KEY || '',
+    model: process.env.MINICPM_MODEL || 'MiniCPM-o-4_5',
+    hardware: {},
+    registeredAt: 0,
+  };
+}
+
+function getProviderCatalog() {
+  const mini = getMiniCpmConfig();
+  return providerCatalog.map((provider) => provider.id === 'minicpm-o'
+    ? { ...provider, available: Boolean(mini.baseUrl), endpoint: mini.baseUrl || null, model: mini.model, hardware: mini.hardware, registeredAt: mini.registeredAt || null, note: runtimeMiniCpmEndpoint ? 'Локальная модель подключена через защищённый Cloudflare Tunnel.' : provider.note }
+    : provider);
+}
+
 function suppliedSessionToken(req: Request): string {
   const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (bearer) return bearer;
@@ -163,10 +188,11 @@ export async function chatWithMiniCPM(input: {
   spatialCoords?: unknown;
   loadedModels?: unknown[];
 }) {
-  const base = process.env.MINICPM_BASE_URL;
+  const mini = getMiniCpmConfig();
+  const base = mini.baseUrl;
   if (!base) throw new Error('MINICPM_BASE_URL не настроен.');
-  const key = process.env.MINICPM_API_KEY;
-  const model = process.env.MINICPM_MODEL || 'MiniCPM-o-4_5';
+  const key = mini.apiKey;
+  const model = mini.model;
   const context = [
     input.memoryContext ? `Долговременная память пользователя:\n${input.memoryContext}` : '',
     input.trackedObjects?.length ? `Объекты в кадре: ${JSON.stringify(input.trackedObjects).slice(0, 4000)}` : '',
@@ -228,22 +254,46 @@ export function mountPersonalCore(app: Express) {
     res.json({
       ok: true,
       database: pool ? 'configured' : 'missing',
-      providers: providerCatalog,
+      providers: getProviderCatalog(),
       features: { durableMemory: Boolean(pool), conversationArchive: Boolean(pool), semanticSearch: false, vectorEmbeddings: false },
       security: { memoryApiRequiresToken: true, tokenConfigured: Boolean(process.env.LIA_ACCESS_TOKEN) },
     });
   });
 
-  app.get('/api/core/providers', (_req, res) => res.json({ providers: providerCatalog }));
+  app.get('/api/core/providers', (_req, res) => res.json({ providers: getProviderCatalog() }));
+
+  // Local agent registers its short-lived Cloudflare Quick Tunnel URL.
+  // The endpoint is memory-only; the API key is never returned to the browser.
+  app.post('/api/core/minicpm-endpoint', requireCoreAuth, (req, res) => {
+    const rawBase = typeof req.body?.baseUrl === 'string' ? req.body.baseUrl.trim() : '';
+    const apiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    const model = typeof req.body?.model === 'string' ? req.body.model.trim().slice(0, 80) : 'MiniCPM-o-4_5';
+    let parsed: URL;
+    try { parsed = new URL(rawBase); } catch { return res.status(400).json({ error: 'Некорректный baseUrl.' }); }
+    if (parsed.protocol !== 'https:' || !/^[a-z0-9-]+\.trycloudflare\.com$/i.test(parsed.hostname) || parsed.pathname !== '/v1' || parsed.search || parsed.hash) {
+      return res.status(400).json({ error: 'Разрешён только HTTPS Quick Tunnel hostname trycloudflare.com с путём /v1.' });
+    }
+    if (!/^[a-f0-9]{64}$/i.test(apiKey)) return res.status(400).json({ error: 'Некорректный ключ локального inference API.' });
+    const rawHardware = req.body?.hardware && typeof req.body.hardware === 'object' ? req.body.hardware : {};
+    const hardware: Record<string, string | number> = {};
+    for (const key of ['os', 'cpu_threads', 'ram_gib', 'free_disk_gib', 'gpu', 'vram_mib', 'context_tokens', 'threads', 'gpu_layers']) {
+      const value = rawHardware[key];
+      if (typeof value === 'string') hardware[key] = value.slice(0, 160);
+      else if (typeof value === 'number' && Number.isFinite(value)) hardware[key] = value;
+    }
+    runtimeMiniCpmEndpoint = { baseUrl: parsed.toString().replace(/\/$/, ''), apiKey, model, hardware, registeredAt: Date.now() };
+    return res.json({ ok: true, provider: 'minicpm-o', endpoint: runtimeMiniCpmEndpoint.baseUrl, model, hardware, registeredAt: runtimeMiniCpmEndpoint.registeredAt });
+  });
 
   app.post('/api/core/chat', async (req, res) => {
     const provider = String(req.body?.provider || 'openai-compatible') as ProviderId;
     const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 12000) : '';
     if (!message) return res.status(400).json({ error: 'Передайте непустое message.' });
     if (provider === 'gemini-live') return res.status(409).json({ error: 'Gemini Live использует существующий WebSocket /api/live. Этот endpoint предназначен для HTTP-провайдеров.' });
-    const base = provider === 'minicpm-o' ? process.env.MINICPM_BASE_URL : provider === 'openrouter' ? (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1') : process.env.OPENAI_BASE_URL;
-    const key = provider === 'minicpm-o' ? process.env.MINICPM_API_KEY : provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : process.env.OPENAI_API_KEY;
-    const model = provider === 'minicpm-o' ? (process.env.MINICPM_MODEL || 'MiniCPM-o-4_5') : provider === 'openrouter' ? (process.env.OPENROUTER_MODEL || 'openrouter/free') : (process.env.OPENAI_MODEL || 'gpt-4o-mini');
+    const mini = provider === 'minicpm-o' ? getMiniCpmConfig() : null;
+    const base = provider === 'minicpm-o' ? mini!.baseUrl : provider === 'openrouter' ? (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1') : process.env.OPENAI_BASE_URL;
+    const key = provider === 'minicpm-o' ? mini!.apiKey : provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : process.env.OPENAI_API_KEY;
+    const model = provider === 'minicpm-o' ? mini!.model : provider === 'openrouter' ? (process.env.OPENROUTER_MODEL || 'openrouter/free') : (process.env.OPENAI_MODEL || 'gpt-4o-mini');
     if (!base) return res.status(503).json({ error: `Провайдер ${provider} не настроен.` });
     try {
       const response = await fetch(`${base.replace(/\/$/, '')}/chat/completions`, {
