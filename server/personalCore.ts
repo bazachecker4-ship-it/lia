@@ -22,10 +22,10 @@ const providerCatalog = [
 ] as const;
 
 function suppliedSessionToken(req: Request): string {
-  const bearer = (req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+  const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (bearer) return bearer;
   const cookie = req.headers.cookie || '';
-  const match = cookie.match(/(?:^|;\\s*)lia_session=([^;]+)/);
+  const match = cookie.match(/(?:^|;\s*)lia_session=([^;]+)/);
   return match ? decodeURIComponent(match[1]) : '';
 }
 
