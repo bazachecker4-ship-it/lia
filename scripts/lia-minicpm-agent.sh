@@ -95,6 +95,8 @@ detect_hardware() {
 }
 
 install_user_service() {
+  for cmd in curl dpkg openssl; do have "$cmd" || fail "Missing command: $cmd"; done
+  install_cloudflared
   local unit_dir="$HOME/.config/systemd/user"
   mkdir -p "$unit_dir"
   cat > "$unit_dir/lia-minicpm.service" <<EOF
@@ -181,23 +183,27 @@ done
 [[ -n "$PUBLIC_BASE" ]] || fail "Could not obtain a public Cloudflare Quick Tunnel URL."
 
 REGISTER_PAYLOAD="$(printf '{"baseUrl":"%s/v1","apiKey":"%s","model":"MiniCPM-o-4_5","hardware":%s}' "$PUBLIC_BASE" "$API_KEY" "$SYSTEM_JSON")"
+register_endpoint() {
+  curl -fsS --connect-timeout 5 --max-time 15 \
+    -H "Authorization: Bearer $LIA_ACCESS_TOKEN" -H 'Content-Type: application/json' \
+    -d "$REGISTER_PAYLOAD" "$LIA_PUBLIC_URL/api/core/minicpm-endpoint" >/dev/null
+}
 REGISTERED=0
 for _ in $(seq 1 12); do
-  if curl -fsS --connect-timeout 5 --max-time 15 \
-    -H "Authorization: Bearer $LIA_ACCESS_TOKEN" -H 'Content-Type: application/json' \
-    -d "$REGISTER_PAYLOAD" "$LIA_PUBLIC_URL/api/core/minicpm-endpoint" >/dev/null; then
-    REGISTERED=1; break
-  fi
+  if register_endpoint; then REGISTERED=1; break; fi
   sleep 5
 done
 if (( REGISTERED )); then
   log "Public model endpoint registered with LIA: $PUBLIC_BASE/v1"
 else
-  log "WARNING: public tunnel is running, but LIA registration failed. Check LIA_PUBLIC_URL and LIA_ACCESS_TOKEN."
+  log "WARNING: public tunnel is running, but LIA registration failed. Will retry every 45 seconds."
 fi
 
 log "Model public URL: $PUBLIC_BASE/v1 (API key protected; key is stored locally and registered over HTTPS)."
 log "Agent is running. Stop with systemctl --user stop lia-minicpm.service."
-while kill -0 "$SERVER_PID" 2>/dev/null && kill -0 "$TUNNEL_PID" 2>/dev/null; do sleep 10; done
+while kill -0 "$SERVER_PID" 2>/dev/null && kill -0 "$TUNNEL_PID" 2>/dev/null; do
+  sleep 45
+  if ! register_endpoint; then log "LIA registration heartbeat failed; will retry."; fi
+done
 log "Inference server or tunnel exited; systemd will restart the agent."
 exit 1
