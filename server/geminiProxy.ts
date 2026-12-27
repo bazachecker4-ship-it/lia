@@ -27,12 +27,29 @@ import {
 import { sessionStore } from './sessionStore.ts';
 import { getMemoryPromptContext, isCoreSessionAuthorized } from './personalCore.ts';
 
-function getApiKey(): string {
-  return process.env.GEMINI_API_KEY || '';
+function getApiKeys(): string[] {
+  const configured = [process.env.GEMINI_API_KEYS || '', process.env.GEMINI_API_KEY || '']
+    .flatMap((value) => value.split(/[;,\\s]+/))
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return [...new Set(configured)];
 }
 
-function createClients() {
-  const apiKey = getApiKey();
+let activeGeminiKeyIndex = 0;
+
+function getApiKey(): string {
+  const keys = getApiKeys();
+  if (!keys.length) return '';
+  activeGeminiKeyIndex %= keys.length;
+  return keys[activeGeminiKeyIndex];
+}
+
+function rotateGeminiKey(): void {
+  const keys = getApiKeys();
+  if (keys.length > 1) activeGeminiKeyIndex = (activeGeminiKeyIndex + 1) % keys.length;
+}
+
+function createClients(apiKey = getApiKey()) {
   const headers = { 'User-Agent': 'aistudio-build' };
 
   const ai = new GoogleGenAI({
@@ -55,12 +72,8 @@ function createClients() {
   return { ai, liveAi, ttsAi };
 }
 
-let cachedClients: ReturnType<typeof createClients> | null = null;
 function getClients() {
-  if (!cachedClients) {
-    cachedClients = createClients();
-  }
-  return cachedClients;
+  return createClients(getApiKey());
 }
 
 export const MODEL_CATALOG: GeminiModelInfo[] = [
@@ -91,7 +104,7 @@ export const MODEL_CATALOG: GeminiModelInfo[] = [
 ];
 
 export function isApiKeyConfigured(): boolean {
-  return Boolean(getApiKey().trim());
+  return getApiKeys().length > 0;
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string; code: string } {
