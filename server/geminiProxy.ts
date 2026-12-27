@@ -28,14 +28,22 @@ import { sessionStore } from './sessionStore.ts';
 import { getMemoryPromptContext, isCoreSessionAuthorized } from './personalCore.ts';
 
 function getApiKeys(): string[] {
-  const configured = [process.env.GEMINI_API_KEYS || '', process.env.GEMINI_API_KEY || '']
+  const configured = [runtimeGeminiKeys.join(','), process.env.GEMINI_API_KEYS || '', process.env.GEMINI_API_KEY || '']
     .flatMap((value) => value.split(/[;,\\s]+/))
     .map((value) => value.trim())
     .filter(Boolean);
   return [...new Set(configured)];
 }
 
+let runtimeGeminiKeys: string[] = [];
 let activeGeminiKeyIndex = 0;
+
+/** Runtime-only key pool configured from the authenticated settings UI. Never logs or returns secrets. */
+export function setRuntimeGeminiKeys(keys: string[]): number {
+  runtimeGeminiKeys = [...new Set(keys.map((key) => key.trim()).filter(Boolean))].slice(0, 10);
+  activeGeminiKeyIndex = 0;
+  return runtimeGeminiKeys.length;
+}
 
 function getApiKey(): string {
   const keys = getApiKeys();
