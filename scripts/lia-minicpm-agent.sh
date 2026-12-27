@@ -155,7 +155,7 @@ SERVER_LOG="$LOG_DIR/llama-server.log"
 TUNNEL_LOG="$LOG_DIR/cloudflared.log"
 "$SERVER" --model "$MODEL" --mmproj "$VISION" --host 127.0.0.1 --port 8081 \
   --ctx-size "$MODEL_CTX" --threads "$MODEL_THREADS" --n-gpu-layers "$MODEL_GPU_LAYERS" \
-  --api-key "$API_KEY" --alias MiniCPM-o-4_5 >"$SERVER_LOG" 2>&1 &
+  --api-key "$API_KEY" --no-webui --alias MiniCPM-o-4_5 >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 echo "$SERVER_PID" > "$PID_DIR/server.pid"
 
