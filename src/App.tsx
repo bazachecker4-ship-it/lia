@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Camera, Glasses, Sparkles } from 'lucide-react';
 import { BottomControlDock } from './components/BottomControlDock';
 import { HudOverlay } from './components/HudOverlay';
+import { CardboardStereoView } from './components/CardboardStereoView';
 import { TopHudBar } from './components/TopHudBar';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
 import { AudioEngine } from './engines/audioEngine';
@@ -74,6 +75,9 @@ export default function App() {
   const speechStartTimestampRef = useRef<number>(0);
   const facingModeRef = useRef<'environment' | 'user'>('environment');
   const [standbyDismissed, setStandbyDismissed] = useState(false);
+  const [stereoMode, setStereoMode] = useState(false);
+  const [modelBoot, setModelBoot] = useState({ progress: 0, label: 'Подготовка локального AI' });
+  const [modelBootDone, setModelBootDone] = useState(false);
 
   const {
     cameraActive,
@@ -255,6 +259,11 @@ export default function App() {
     const unsubMem = memoryEngine.subscribe((mem) => setMemoryState(mem));
     const unsubBio = voiceBiometricsEngine.subscribe((bio) => setVoiceBiometrics(bio));
     const unsubYolo = yoloEngine.subscribe((yolo) => setYoloState(yolo));
+    const unsubPreload = yoloEngine.subscribePreload((progress, label) => {
+      setModelBoot({ progress, label });
+      if (progress >= 100 || progress === 0 && label.includes('недоступна')) setModelBootDone(true);
+    });
+    void yoloEngine.preload();
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -273,6 +282,7 @@ export default function App() {
       unsubMem();
       unsubBio();
       unsubYolo();
+      unsubPreload();
       window.removeEventListener('keydown', onKeyDown);
       navigator.mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
       cameraEngineRef.current?.stop();
@@ -1177,7 +1187,7 @@ export default function App() {
         playsInline
         muted
         className={`fixed inset-0 w-full h-full object-cover z-0 transition-opacity duration-300 ${
-          cameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          cameraActive && !stereoMode ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       />
 
@@ -1186,6 +1196,15 @@ export default function App() {
         <div className="fixed inset-0 z-0 pointer-events-none bg-[radial-gradient(circle_at_center,_rgba(14,116,144,0.16)_0%,_rgba(4,7,13,1)_70%)]" />
       )}
 
+      {stereoMode && <CardboardStereoView videoRef={videoRef} active={cameraActive} />}
+
+      {!modelBootDone && modelBoot.progress > 0 && (
+        <div className="fixed top-14 left-3 z-[60] w-56 rounded-sm border border-cyan-400/30 bg-black/75 p-2 text-[9px] font-mono text-cyan-100 backdrop-blur-md pointer-events-none">
+          <div className="flex justify-between gap-2"><span>ЛОКАЛЬНОЕ AI-ЯДРО</span><span>{modelBoot.progress}%</span></div>
+          <div className="mt-1 h-1 overflow-hidden bg-slate-800"><div className="h-full bg-cyan-400 transition-all duration-300" style={{ width: `${modelBoot.progress}%` }} /></div>
+          <div className="mt-1 text-[8px] text-slate-300">{modelBoot.label}</div>
+        </div>
+      )}
       {/* Layer 1: Transparent Three.js & WebXR 3D Viewport */}
       <div
         ref={canvasMountRef}
@@ -1243,13 +1262,13 @@ export default function App() {
       )}
 
       {/* Layer 2: Computer Vision HUD Overlay */}
-      <HudOverlay
+      {!stereoMode && <HudOverlay
         videoRef={videoRef}
         onInspectObject={handleInspectObject}
         onSpawnSuggested3D={(preset, label, x, y) =>
           spawn3DProcedural(resolveProceduralPreset(preset), label, x, y)
         }
-      />
+      />}
 
       {/* Layer 3: Error / Permission Toast Banner */}
       {activeErrorBanner && (
@@ -1278,6 +1297,8 @@ export default function App() {
         onToggleAi={handleToggleAi}
         onToggleXr={handleToggleXr}
         onRestartMedia={handleRestartMedia}
+        onToggleStereo={() => setStereoMode((value) => !value)}
+        stereoMode={stereoMode}
       />
 
       <WorkspaceDrawer
