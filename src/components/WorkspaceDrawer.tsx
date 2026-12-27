@@ -107,6 +107,10 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
   const [coreConnected, setCoreConnected] = React.useState(memoryEngine.isDurableConnected());
   const [coreError, setCoreError] = React.useState('');
 
+  React.useEffect(() => {
+    memoryEngine.syncWithServer().then(() => setCoreConnected(memoryEngine.isDurableConnected()));
+  }, []);
+
   if (!activeDrawer || hudCollapsed) return null;
 
   const selected3DObj = objects3D.find((o) => o.id === selected3DId) || objects3D[0] || null;
