@@ -117,8 +117,10 @@ fi
 
 if [[ ! -s "$MODEL_DIR/MiniCPM-o-4_5-Q4_K_M.gguf" || ! -s "$MODEL_DIR/MiniCPM-o-4_5-vision-F16.gguf" ]]; then
   "$VENV/bin/hf" download openbmb/MiniCPM-o-4_5-gguf \
-    MiniCPM-o-4_5-Q4_K_M.gguf MiniCPM-o-4_5-vision-F16.gguf \
+    model/MiniCPM-o-4_5-Q4_K_M.gguf vision/MiniCPM-o-4_5-vision-F16.gguf \
     --local-dir "$MODEL_DIR"
+  ln -sf "$MODEL_DIR/model/MiniCPM-o-4_5-Q4_K_M.gguf" "$MODEL_DIR/MiniCPM-o-4_5-Q4_K_M.gguf"
+  ln -sf "$MODEL_DIR/vision/MiniCPM-o-4_5-vision-F16.gguf" "$MODEL_DIR/MiniCPM-o-4_5-vision-F16.gguf"
 else
   echo "GGUF model files already exist; download skipped."
 fi
