@@ -322,7 +322,8 @@ export default function App() {
       const state = useNexusStore.getState();
       const videoEl = videoRef.current;
 
-      const delayMs = state.settings.yoloModel === 'yolo-v8-nano' ? 170 : 120;
+      const lowCpuDevice = (navigator.hardwareConcurrency || 8) <= 4;
+      const delayMs = state.settings.yoloModel === 'yolo-v8-nano' ? 180 : lowCpuDevice ? 110 : 80;
       const isSpeaking = state.voiceState === 'user_speaking' || state.voiceState === 'ai_speaking';
 
       if (
@@ -1200,7 +1201,7 @@ export default function App() {
 
       {!modelBootDone && modelBoot.progress > 0 && (
         <div className="fixed top-14 left-3 z-[60] w-56 rounded-sm border border-cyan-400/30 bg-black/75 p-2 text-[9px] font-mono text-cyan-100 backdrop-blur-md pointer-events-none">
-          <div className="flex justify-between gap-2"><span>ЛОКАЛЬНОЕ AI-ЯДРО</span><span>{modelBoot.progress}%</span></div>
+          <div className="flex justify-between gap-2"><span>ЛОКАЛЬНОЕ ЗРЕНИЕ · COCO-SSD</span><span>{modelBoot.progress}%</span></div>
           <div className="mt-1 h-1 overflow-hidden bg-slate-800"><div className="h-full bg-cyan-400 transition-all duration-300" style={{ width: `${modelBoot.progress}%` }} /></div>
           <div className="mt-1 text-[8px] text-slate-300">{modelBoot.label}</div>
         </div>
