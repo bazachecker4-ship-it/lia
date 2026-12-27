@@ -634,7 +634,7 @@ export function attachLiveWebSocketServer(httpServer: HttpServer) {
     const voiceName = url.searchParams.get('voice') || 'Zephyr';
     let headphonesMode = url.searchParams.get('headphones') === 'true';
 
-    const { liveAi } = getClients();
+    let liveAi = getClients().liveAi;
     let liveSession: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
     let isClosed = false;
     let isModelSpeaking = false;
@@ -667,7 +667,13 @@ ${memoryContext ? `\n${memoryContext}\n` : ''}
         systemInstruction,
       };
 
-      liveSession = await liveAi.live.connect({
+      const keyPool = getApiKeys();
+      let lastConnectError: unknown = null;
+      for (let attempt = 0; attempt < Math.max(1, keyPool.length); attempt++) {
+        const keyIndex = (activeGeminiKeyIndex + attempt) % Math.max(1, keyPool.length);
+        try {
+          liveAi = createClients(keyPool[keyIndex] || getApiKey()).liveAi;
+          liveSession = await liveAi.live.connect({
         model: 'gemini-4-live',
         config: config as never,
         callbacks: {
@@ -758,7 +764,18 @@ ${memoryContext ? `\n${memoryContext}\n` : ''}
           },
         },
       });
+          activeGeminiKeyIndex = keyIndex;
+          lastConnectError = null;
+          break;
+        } catch (connectError) {
+          lastConnectError = connectError;
+          const message = connectError instanceof Error ? connectError.message : String(connectError);
+          if (!/429|403|401|RESOURCE_EXHAUSTED|PERMISSION_DENIED/i.test(message)) break;
+        }
+      }
+      if (!liveSession) throw lastConnectError || new Error('Все бесплатные ключи Gemini Live недоступны.');
     } catch (err) {
+      rotateGeminiKey();
       const formatted = formatGeminiError(err);
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.send(
