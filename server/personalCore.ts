@@ -102,6 +102,58 @@ function owner(req: Request) {
   return (req.headers['x-lia-owner'] as string | undefined)?.trim().slice(0, 120) || 'primary';
 }
 
+export async function chatWithOpenRouter(input: {
+  message: string;
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  imageBase64?: string;
+  memoryContext?: string;
+  trackedObjects?: unknown[];
+  spatialCoords?: unknown;
+  loadedModels?: unknown[];
+}) {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) throw new Error('OPENROUTER_API_KEY не настроен.');
+  const model = process.env.OPENROUTER_MODEL || 'openrouter/free';
+  const context = [
+    input.memoryContext ? `Долговременная память пользователя:\\n${input.memoryContext}` : '',
+    input.trackedObjects?.length ? `Отслеживаемые объекты: ${JSON.stringify(input.trackedObjects).slice(0, 4000)}` : '',
+    input.spatialCoords ? `Пространственные координаты: ${JSON.stringify(input.spatialCoords)}` : '',
+    input.loadedModels?.length ? `Загруженные 3D-модели: ${JSON.stringify(input.loadedModels).slice(0, 2000)}` : '',
+  ].filter(Boolean).join('\\n');
+  const userText = `${context ? context + '\\n\\n' : ''}${input.message}`;
+  const userContent = input.imageBase64
+    ? [
+        { type: 'text', text: userText },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${input.imageBase64}` } },
+      ]
+    : userText;
+  const messages = [
+    { role: 'system', content: 'Ты LIA, персональный мультимодальный ассистент. Отвечай на русском языке, кратко и точно. Используй память как контекст, но не выдавай её за наблюдение с камеры. Не выдумывай доступ к сенсорам и устройствам.' },
+    ...(input.history || []).slice(-10).map((item) => ({ role: item.role, content: item.text.slice(0, 4000) })),
+    { role: 'user', content: userContent },
+  ];
+  const response = await fetch(`${(process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\\/$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      'HTTP-Referer': process.env.OPENROUTER_SITE_URL || 'https://tdcx5ow4.basicdeploy.com',
+      'X-Title': 'LIA Personal Assistant',
+    },
+    body: JSON.stringify({ model, messages, temperature: 0.4 }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error?.message || data?.error || `OpenRouter вернул HTTP ${response.status}`);
+  const text = data?.choices?.[0]?.message?.content;
+  return {
+    text: typeof text === 'string' ? text : Array.isArray(text) ? text.map((part: { text?: string }) => part.text || '').join('') : '',
+    commands: [],
+    modelUsed: data?.model || model,
+    provider: 'openrouter',
+  };
+}
+
 export function mountPersonalCore(app: Express) {
   app.get('/api/core/session', (req, res) => {
     res.json({ authenticated: authorized(req) });
@@ -143,7 +195,7 @@ export function mountPersonalCore(app: Express) {
     if (provider === 'gemini-live') return res.status(409).json({ error: 'Gemini Live использует существующий WebSocket /api/live. Этот endpoint предназначен для HTTP-провайдеров.' });
     const base = provider === 'minicpm-o' ? process.env.MINICPM_BASE_URL : provider === 'openrouter' ? (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1') : process.env.OPENAI_BASE_URL;
     const key = provider === 'minicpm-o' ? process.env.MINICPM_API_KEY : provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : process.env.OPENAI_API_KEY;
-    const model = provider === 'minicpm-o' ? (process.env.MINICPM_MODEL || 'MiniCPM-o-4_5') : provider === 'openrouter' ? (process.env.OPENROUTER_MODEL || 'openrouter/auto') : (process.env.OPENAI_MODEL || 'gpt-4o-mini');
+    const model = provider === 'minicpm-o' ? (process.env.MINICPM_MODEL || 'MiniCPM-o-4_5') : provider === 'openrouter' ? (process.env.OPENROUTER_MODEL || 'openrouter/free') : (process.env.OPENAI_MODEL || 'gpt-4o-mini');
     if (!base) return res.status(503).json({ error: `Провайдер ${provider} не настроен.` });
     try {
       const response = await fetch(`${base.replace(/\/$/, '')}/chat/completions`, {
