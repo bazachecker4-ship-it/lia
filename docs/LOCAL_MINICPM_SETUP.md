@@ -98,3 +98,69 @@ LIA_LOCAL_MODEL_FIRST=true
 - Этот llama-server endpoint не является нативным MiniCPM-o full-duplex streaming endpoint.
 - Непрерывное одновременное прослушивание микрофона, просмотр видео и генерация речи требуют отдельного официального llama.cpp-omni/WebRTC runtime с соответствующим оборудованием.
 - На Quadro 1000M не ожидай низкой задержки от 9B модели.
+
+
+## Автоматический запуск, публичный адрес и автоопределение системы
+
+Для режима, который нужен облачной версии LIA, используй локальный агент. Он при первом запуске установит/скачает модель, а при последующих запусках использует кэш.
+
+### 1. Настрой локальный .env
+
+В корне клона LIA на компьютере должен быть `.env` с тем же секретом доступа, который настроен в BasicDeploy:
+
+```env
+LIA_ACCESS_TOKEN=тот_же_секрет_что_в_защищённой_сессии_LIA
+LIA_PUBLIC_URL=https://tdcx5ow4.basicdeploy.com
+```
+
+Не публикуй этот файл и не отправляй секрет в чаты.
+
+### 2. Установи зависимости и зарегистрируй службу
+
+```bash
+sudo apt update
+sudo apt install -y git cmake build-essential python3 python3-venv curl openssl
+bash scripts/lia-minicpm-agent.sh --install-service
+```
+
+Для автоматического запуска после перезагрузки даже без входа в графическую сессию:
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+Служба запускает `scripts/lia-minicpm-agent.sh`. При первом старте агент:
+- проверяет наличие llama.cpp и файлов модели;
+- при необходимости собирает runtime и загружает модель с Hugging Face;
+- автоматически определяет ОС, число CPU-потоков, RAM, свободный диск, GPU и VRAM;
+- выбирает размер контекста, число потоков и GPU offload;
+- генерирует отдельный 256-битный API-ключ и хранит его в файле с правами 600;
+- запускает inference на `127.0.0.1:8081`, защищённый этим ключом;
+- устанавливает официальный Cloudflare cloudflared, если его нет;
+- поднимает временный HTTPS Quick Tunnel и регистрирует URL в облачной LIA через защищённую сессию.
+
+В интерфейсе настроек LIA показываются endpoint и обнаруженные характеристики системы. Секрет inference API в браузер не передаётся.
+
+### 3. Управление службой
+
+```bash
+systemctl --user status lia-minicpm.service
+journalctl --user -u lia-minicpm.service -f
+systemctl --user restart lia-minicpm.service
+systemctl --user stop lia-minicpm.service
+```
+
+Логи агента: `~/.local/share/lia-minicpm/logs/agent.log`.
+
+### Важные ограничения публичного адреса
+
+Используется Cloudflare Quick Tunnel без домена и аккаунта. Он создаёт случайный HTTPS hostname, который меняется при новом запуске. Cloudflare прямо указывает, что Quick Tunnels предназначены для разработки, не имеют SLA, и любой обладатель URL может обратиться к origin. Поэтому llama-server дополнительно защищён случайным API-ключом, а локальный порт не публикуется напрямую. Адрес автоматически регистрируется в LIA; при рестарте облачного backend регистрацию нужно повторить, агент делает это при каждом запуске.
+
+Для постоянного адреса потребуется собственный домен в Cloudflare и именованный Tunnel. Quick Tunnel не является постоянным production endpoint.
+
+Ссылки:
+- [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+- [Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/get-started/)
+- [MiniCPM-o 4.5 official deployment guide](https://openbmb.cn/docs/en/models/minicpm-o/minicpm-o-4.5/deploy)
+
+**Важно:** локальный llama.cpp endpoint предоставляет HTTP текст/изображения, а не нативный full-duplex голосо-видео runtime MiniCPM-o. На Quadro 1000M с 2 ГБ VRAM будет выбран CPU-путь; производительность зависит от RAM и CPU.
