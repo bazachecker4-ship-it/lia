@@ -746,6 +746,8 @@ ${memoryContext ? `\n${memoryContext}\n` : ''}
             }
           },
           onerror: (err: unknown) => {
+            const rawError = err instanceof Error ? err.message : String(err);
+            if (/429|403|401|RESOURCE_EXHAUSTED|PERMISSION_DENIED/i.test(rawError)) rotateGeminiKey();
             if (!isClosed && clientWs.readyState === WebSocket.OPEN) {
               const formatted = formatGeminiError(err);
               clientWs.send(
@@ -843,4 +845,4 @@ ${memoryContext ? `\n${memoryContext}\n` : ''}
   return wss;
 }
 
-export { formatGeminiError };
+export { formatGeminiError, rotateGeminiKey };
