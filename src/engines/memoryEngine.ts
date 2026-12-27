@@ -1,7 +1,7 @@
 import type { MemoryCategory, MemoryEntry, MemoryState } from '../types/nexus';
 
 const LOCAL_STORAGE_KEY = 'nexus_memory_state_v1';
-const MAX_MEMORY_ENTRIES = 50;
+const MAX_MEMORY_ENTRIES = 500;
 
 export class MemoryEngine {
   private state: MemoryState = {
@@ -67,14 +67,20 @@ export class MemoryEngine {
       const res = await fetch('/api/memory');
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data.entries) && data.entries.length > 0) {
+        if (Array.isArray(data.entries)) {
+          const localEntries = [...this.state.entries];
+          const serverIds = new Set<string>(data.entries.map((item: MemoryEntry) => item.id));
           const merged = new Map<string, MemoryEntry>();
-          for (const item of this.state.entries) merged.set(item.id, item);
+          for (const item of localEntries) merged.set(item.id, item);
           for (const item of data.entries) merged.set(item.id, item);
           this.state.entries = Array.from(merged.values())
             .sort((a, b) => b.timestamp - a.timestamp)
             .slice(0, MAX_MEMORY_ENTRIES);
           this.saveLocal();
+          // Upload local-only entries so a first sync does not discard offline notes.
+          for (const item of localEntries.filter((entry) => !serverIds.has(entry.id)).slice(0, 100)) {
+            fetch('/api/memory', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item) }).catch(() => {});
+          }
         }
       }
     } catch {
@@ -144,6 +150,8 @@ export class MemoryEngine {
     if (!this.state.autoLearnEnabled || !text || text.length < 5) return null;
 
     const lower = text.toLowerCase();
+    // Never auto-store credentials, private keys, seed phrases, recovery codes or payment secrets.
+    if (/(?:private\s*key|seed\s*phrase|mnemonic|recovery\s*phrase|парол[ья]|приватн\w*\s+ключ|сид[- ]?фраз|секретн\w*\s+ключ|api[-_ ]?key|токен доступа)/i.test(text)) return null;
 
     // Pattern 1: User name declaration
     const nameMatch = text.match(/(?:меня зовут|моё имя|зови меня)\s+([А-Яа-яA-Za-z0-9_-]+)/i);

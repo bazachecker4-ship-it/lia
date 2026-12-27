@@ -102,11 +102,13 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
   const [memKey, setMemKey] = React.useState('');
   const [memVal, setMemVal] = React.useState('');
   const [memCat, setMemCat] = React.useState<MemoryCategory>('fact');
+  const [memSearch, setMemSearch] = React.useState('');
   const [editingName, setEditingName] = React.useState('');
 
   if (!activeDrawer || hudCollapsed) return null;
 
   const selected3DObj = objects3D.find((o) => o.id === selected3DId) || objects3D[0] || null;
+  const visibleMemoryEntries = memoryState.entries.filter((entry) => `${entry.key} ${entry.value}`.toLocaleLowerCase().includes(memSearch.toLocaleLowerCase()));
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1102,7 +1104,7 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                     type="text"
                     value={memKey}
                     onChange={(e) => setMemKey(e.target.value)}
-                    placeholder="Ключ (напр. Пароль стенда)..."
+                    placeholder="Тема или название факта..."
                     className="col-span-2 px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-100 text-[10px]"
                   />
                 </div>
@@ -1131,14 +1133,25 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                 </div>
               </div>
 
+              <p className="text-[9px] text-amber-300/80">Не сохраняйте пароли, seed-фразы, приватные ключи и API-токены.</p>
+              <input
+                type="search"
+                value={memSearch}
+                onChange={(e) => setMemSearch(e.target.value)}
+                placeholder="Поиск по долговременной памяти..."
+                className="w-full px-2 py-1 bg-slate-950 border border-slate-800 rounded text-slate-100 text-[10px]"
+              />
+
               {/* Memory Items List */}
               <div className="flex-1 max-h-48 overflow-y-auto nexus-scroll space-y-1 pr-1">
                 {memoryState.entries.length === 0 ? (
                   <p className="text-slate-400 text-center py-4 text-[10px]">
                     Память пуста. Скажите "Запомни: ..." в микрофон или добавьте запись вручную.
                   </p>
+                ) : visibleMemoryEntries.length === 0 ? (
+                  <p className="text-slate-400 text-center py-4 text-[10px]">Совпадений не найдено.</p>
                 ) : (
-                  memoryState.entries.map((m) => (
+                  visibleMemoryEntries.map((m) => (
                     <div
                       key={m.id}
                       className="p-1.5 bg-slate-950/80 border border-slate-800 rounded flex items-start justify-between gap-2 text-[10px]"

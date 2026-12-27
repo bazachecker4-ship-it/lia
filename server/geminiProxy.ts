@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import {
   FunctionDeclaration,
   GenerateContentResponse,
@@ -141,7 +142,7 @@ const HUD_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         action: {
           type: Type.STRING,
           description:
-            'Одно из разрешённых действий: highlight_object, show_label, show_information_panel, place_3d_model, show_arrow, draw_path, show_measurement, create_annotation, remove_overlay, focus_camera, explain_object',
+            'Одно из разрешённ��х действий: highlight_object, show_label, show_information_panel, place_3d_model, show_arrow, draw_path, show_measurement, create_annotation, remove_overlay, focus_camera, explain_object',
         },
         target: { type: Type.STRING, description: 'ID или название целевого объекта в кадре' },
         label: { type: Type.STRING, description: 'Короткий заголовок метки' },
@@ -160,7 +161,7 @@ const HUD_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         },
         scale: { type: Type.NUMBER, description: 'Масштаб 3D-объекта (по умолчанию 1)' },
         reason: { type: Type.STRING, description: 'Причина предложения 3D-модели' },
-        text: { type: Type.STRING, description: 'Текст аннотации' },
+        text: { type: Type.STRING, description: 'Те��ст аннотации' },
         valueText: { type: Type.STRING, description: 'Текст измерения для show_measurement' },
         position: {
           type: Type.OBJECT,
@@ -224,7 +225,7 @@ export async function analyzeFrame(input: AnalyzeFrameInput): Promise<VisionAnal
 2. Координаты bbox (x, y, width, height) нормализованы в диапазоне от 0.0 до 1.0 относительно верхнего левого угла кадра.
 3. Распознавай видимый текст (OCR), действия/жесты человека (если видны), тип окружения и объекты.
 4. Если виден технический предмет (двигатель, механизм, плата, инструмент, конструкция), можешь указать suggested3dModel: 'electric_motor' | 'planetary_gear' | 'sensor_array' | 'spatial_frame' или предложить команду highlight_object.
-5. Отвечай строго на русском языке (кроме оригинального OCR-текста).
+5. Отвечай стро��о на русском языке (кроме оригинального OCR-текста).
 6. Выдавай только чётко различимые объекты с высокой уверенностью (confidence >= 0.70).`;
 
   const contextLines = [
@@ -592,6 +593,25 @@ export function attachLiveWebSocketServer(httpServer: HttpServer) {
     const url = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
     if (url.pathname !== '/ws/live') {
       return;
+    }
+
+    const accessPassword = process.env.LIA_ACCESS_PASSWORD || '';
+    if (accessPassword) {
+      const header = request.headers.authorization || '';
+      let decoded = '';
+      if (header.startsWith('Basic ')) {
+        try { decoded = Buffer.from(header.slice(6), 'base64').toString('utf8'); } catch { decoded = ''; }
+      }
+      const splitAt = decoded.indexOf(':');
+      const username = splitAt >= 0 ? decoded.slice(0, splitAt) : '';
+      const supplied = Buffer.from(splitAt >= 0 ? decoded.slice(splitAt + 1) : '');
+      const expected = Buffer.from(accessPassword);
+      const validPassword = supplied.length === expected.length && timingSafeEqual(supplied, expected);
+      if (username !== 'operator' || !validPassword) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"LIA\", charset=\"UTF-8\"\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
     }
 
     wss.handleUpgrade(request, socket, head, (ws) => {

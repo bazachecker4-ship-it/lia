@@ -626,7 +626,7 @@ export default function App() {
           addMessage({
             id: `msg_greet_${Date.now()}`,
             role: 'assistant',
-            text: `Система NEXUS AI активирована. Приветствую, ${user}. Камера, YOLO v8 и голосовой интерфейс готовы к работе.`,
+            text: `Система LIA AI активирована. Приветствую, ${user}. Камера, YOLO v8 и голосовой интерфейс готовы к работе.`,
             timestamp: Date.now(),
             model: 'gemini-4-live',
             source: 'voice-live',
@@ -1197,11 +1197,11 @@ export default function App() {
         <div className="fixed inset-0 z-[25] flex items-center justify-center pointer-events-none p-3">
           <div className="max-w-md w-full bg-black/40 backdrop-blur-xl border border-white/10 rounded-sm p-4 sm:p-5 text-center space-y-2.5 pointer-events-auto shadow-2xl">
             <h1 className="font-pixel text-[10px] sm:text-xs text-amber-300 tracking-wider ar-text-shadow">
-              NEXUS AI VISION
+              LIA // PERSONAL AI
             </h1>
             <p className="font-mono text-[7.5px] sm:text-[8.5px] text-slate-200 leading-relaxed ar-text-shadow">
               Мультимодальный пространственный AI-ассистент на базе Google Gemini.
-              Анализ камеры в реальном времени, непрерывный голосовой диалог, трекинг и 3D-наложения.
+              Анализ камер�� в реальном времени, непрерывный голосовой диалог, трекинг и 3D-наложения.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
               <button

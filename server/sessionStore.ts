@@ -79,7 +79,7 @@ class SessionStore {
       }
       if (Array.isArray(parsed.memoryEntries)) {
         this.memoryEntries.clear();
-        for (const e of parsed.memoryEntries.slice(0, 100)) {
+        for (const e of parsed.memoryEntries.slice(0, 500)) {
           if (e && typeof e.id === 'string') {
             this.memoryEntries.set(e.id, e);
           }
@@ -105,7 +105,7 @@ class SessionStore {
         {
           settings: this.settings,
           modelsMeta: Array.from(this.modelsMeta.values()).slice(0, 100),
-          memoryEntries: this.listMemory().slice(0, 100),
+          memoryEntries: this.listMemory().slice(0, 500),
         },
         null,
         2
@@ -292,7 +292,7 @@ class SessionStore {
       {
         id: 'mem_init_2',
         category: 'instruction',
-        key: 'Стиль общения',
+        key: 'Стиль общени��',
         value: 'Краткие, точные ответы, техническая терминология, акцент на пространственные координаты',
         confidence: 0.95,
         timestamp: Date.now() - 3600000,
@@ -303,6 +303,17 @@ class SessionStore {
 
   listMemory(): MemoryEntry[] {
     return Array.from(this.memoryEntries.values()).sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  searchMemory(query: string, limit = 30): MemoryEntry[] {
+    const terms = query.toLocaleLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+    if (!terms.length) return this.listMemory().slice(0, Math.min(100, Math.max(1, limit)));
+    return this.listMemory()
+      .map((entry) => ({ entry, score: terms.reduce((score, term) => score + (entry.key.toLocaleLowerCase().includes(term) ? 3 : 0) + (entry.value.toLocaleLowerCase().includes(term) ? 1 : 0), 0) }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || b.entry.timestamp - a.entry.timestamp)
+      .slice(0, Math.min(100, Math.max(1, limit)))
+      .map((item) => item.entry);
   }
 
   addMemory(input: Partial<MemoryEntry>): MemoryEntry {
@@ -324,8 +335,8 @@ class SessionStore {
     };
     this.memoryEntries.set(id, entry);
 
-    // Keep at most 100 memories
-    if (this.memoryEntries.size > 100) {
+    // Keep the most recent 500 memories; persisted to the container volume.
+    if (this.memoryEntries.size > 500) {
       const oldestKey = this.memoryEntries.keys().next().value;
       if (oldestKey) this.memoryEntries.delete(oldestKey);
     }
