@@ -247,7 +247,8 @@ export class YoloEngine {
     }
 
     const now = performance.now();
-    const minIntervalMs = this.state.model === 'yolo-v8-nano' ? 220 : 140;
+    const lowCpuDevice = typeof navigator !== 'undefined' && (navigator.hardwareConcurrency || 8) <= 4;
+    const minIntervalMs = this.state.model === 'yolo-v8-nano' ? 180 : lowCpuDevice ? 150 : 100;
     if (now - this.lastProcessTimestamp < minIntervalMs) {
       return this.state.objects;
     }
