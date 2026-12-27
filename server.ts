@@ -56,6 +56,26 @@ async function startServer() {
     res.json({ settings: updated });
   });
 
+  // Long-Term Memory API
+  app.get('/api/memory', (_req, res) => {
+    res.json({ entries: sessionStore.listMemory() });
+  });
+
+  app.post('/api/memory', (req, res) => {
+    const entry = sessionStore.addMemory(req.body || {});
+    res.status(201).json({ entry });
+  });
+
+  app.delete('/api/memory/:id', (req, res) => {
+    const ok = sessionStore.deleteMemory(req.params.id);
+    res.json({ ok });
+  });
+
+  app.delete('/api/memory', (_req, res) => {
+    sessionStore.clearMemory();
+    res.json({ ok: true });
+  });
+
   // 3D Asset metadata management
   app.get('/api/models-3d', (_req, res) => {
     res.json({ models: sessionStore.listModels() });

@@ -1,5 +1,6 @@
 import type { MicrophoneDeviceInfo } from '../types/nexus';
 import { mapMediaErrorToRussian } from './cameraEngine';
+import { voiceBiometricsEngine } from './voiceBiometricsEngine';
 
 export interface AudioEngineCallbacks {
   onVolumeLevel?: (level: number) => void;
@@ -8,6 +9,32 @@ export interface AudioEngineCallbacks {
   onPcmChunk?: (base64Pcm16k: string) => void;
   onPlaybackStateChange?: (isPlaying: boolean) => void;
 }
+
+const WORKLET_PROCESSOR_NAME = 'nexus-mic-capture-processor';
+const WORKLET_CODE = `
+class NexusMicCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._bufferSize = 2048;
+    this._buffer = new Float32Array(this._bufferSize);
+    this._offset = 0;
+  }
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || !input[0]) return true;
+    const channel = input[0];
+    for (let i = 0; i < channel.length; i++) {
+      this._buffer[this._offset++] = channel[i];
+      if (this._offset >= this._bufferSize) {
+        this.port.postMessage(this._buffer.slice(0));
+        this._offset = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('${WORKLET_PROCESSOR_NAME}', NexusMicCaptureProcessor);
+`;
 
 function floatTo16BitPcmBase64(float32Array: Float32Array): string {
   const len = float32Array.length;
@@ -53,8 +80,14 @@ export class AudioEngine {
   private inputAudioCtx: AudioContext | null = null;
   private outputAudioCtx: AudioContext | null = null;
   private gainNode: GainNode | null = null;
+  private highpassNode: BiquadFilterNode | null = null;
+  private lowpassNode: BiquadFilterNode | null = null;
+  private compressorNode: DynamicsCompressorNode | null = null;
+  private analyserNode: AnalyserNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
   private processorNode: ScriptProcessorNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private silentGainNode: GainNode | null = null;
   private mediaRecorder: MediaRecorder | null = null;
   private recordedChunks: Blob[] = [];
   private activePlaybackNodes = new Set<AudioBufferSourceNode>();
@@ -63,17 +96,32 @@ export class AudioEngine {
 
   private callbacks: AudioEngineCallbacks = {};
   private sensitivity = 1.2;
-  private vadThreshold = 0.035;
+  private vadThreshold = 0.045;
+  private headphonesMode = false;
   private isSpeaking = false;
   private lastVoiceTime = 0;
   private speechStartedAt = 0;
   private recordUtterances = false;
+  private freqDataBuffer: Uint8Array<ArrayBuffer> | null = null;
+  private lastVolumeEmitAt = 0;
+  private lastBiometricsEmitAt = 0;
+  private playbackCooldownUntil = 0;
+  private readonly echoTailCooldownMs = 450;
+  private noiseFloorRms = 0.01;
+  private speechConfirmFrames = 0;
+  private pcmHangoverUntil = 0;
+  private preRollPcm: string | null = null;
 
   setCallbacks(cb: AudioEngineCallbacks) {
     this.callbacks = cb;
   }
 
-  updateConfig(opts: { sensitivity?: number; vadThreshold?: number; recordUtterances?: boolean }) {
+  updateConfig(opts: {
+    sensitivity?: number;
+    vadThreshold?: number;
+    recordUtterances?: boolean;
+    headphonesMode?: boolean;
+  }) {
     if (typeof opts.sensitivity === 'number') {
       this.sensitivity = opts.sensitivity;
       if (this.gainNode) {
@@ -85,6 +133,9 @@ export class AudioEngine {
     }
     if (typeof opts.recordUtterances === 'boolean') {
       this.recordUtterances = opts.recordUtterances;
+    }
+    if (typeof opts.headphonesMode === 'boolean') {
+      this.headphonesMode = opts.headphonesMode;
     }
   }
 
@@ -106,6 +157,7 @@ export class AudioEngine {
     sensitivity: number;
     vadThreshold: number;
     recordUtterances?: boolean;
+    headphonesMode?: boolean;
   }): Promise<MediaStream> {
     this.stop();
 
@@ -116,6 +168,7 @@ export class AudioEngine {
     this.sensitivity = options.sensitivity;
     this.vadThreshold = options.vadThreshold;
     this.recordUtterances = Boolean(options.recordUtterances);
+    this.headphonesMode = Boolean(options.headphonesMode);
 
     const audioConstraints: MediaTrackConstraints = {
       noiseSuppression: options.noiseSuppression,
@@ -145,62 +198,209 @@ export class AudioEngine {
     }
 
     this.sourceNode = this.inputAudioCtx.createMediaStreamSource(stream);
+
+    // Speech conditioning chain for noisy environments:
+    // High-pass 120Hz (cuts rumble/AC/fans) -> Low-pass 3800Hz (cuts hiss/clatter) -> Gentle compressor
+    this.highpassNode = this.inputAudioCtx.createBiquadFilter();
+    this.highpassNode.type = 'highpass';
+    this.highpassNode.frequency.value = 120;
+    this.highpassNode.Q.value = 0.7;
+
+    this.lowpassNode = this.inputAudioCtx.createBiquadFilter();
+    this.lowpassNode.type = 'lowpass';
+    this.lowpassNode.frequency.value = 3800;
+    this.lowpassNode.Q.value = 0.7;
+
+    this.compressorNode = this.inputAudioCtx.createDynamicsCompressor();
+    this.compressorNode.threshold.value = -24;
+    this.compressorNode.knee.value = 18;
+    this.compressorNode.ratio.value = 4;
+    this.compressorNode.attack.value = 0.005;
+    this.compressorNode.release.value = 0.12;
+
     this.gainNode = this.inputAudioCtx.createGain();
     this.gainNode.gain.value = this.sensitivity;
 
-    this.processorNode = this.inputAudioCtx.createScriptProcessor(4096, 1, 1);
-    const silentGain = this.inputAudioCtx.createGain();
-    silentGain.gain.value = 0;
+    this.analyserNode = this.inputAudioCtx.createAnalyser();
+    this.analyserNode.fftSize = 512;
+    this.analyserNode.smoothingTimeConstant = 0.45;
+    this.freqDataBuffer = new Uint8Array(new ArrayBuffer(this.analyserNode.frequencyBinCount));
 
-    this.sourceNode.connect(this.gainNode);
-    this.gainNode.connect(this.processorNode);
-    this.processorNode.connect(silentGain);
-    silentGain.connect(this.inputAudioCtx.destination);
+    this.silentGainNode = this.inputAudioCtx.createGain();
+    this.silentGainNode.gain.value = 0;
+
+    this.sourceNode.connect(this.highpassNode);
+    this.highpassNode.connect(this.lowpassNode);
+    this.lowpassNode.connect(this.compressorNode);
+    this.compressorNode.connect(this.gainNode);
+    this.gainNode.connect(this.analyserNode);
+
+    this.noiseFloorRms = 0.01;
+    this.speechConfirmFrames = 0;
+    this.pcmHangoverUntil = 0;
+    this.preRollPcm = null;
 
     const actualSampleRate = this.inputAudioCtx.sampleRate;
+    const nyquist = actualSampleRate / 2;
+    const binCount = this.analyserNode.frequencyBinCount;
+    const binHz = nyquist / binCount;
+    const speechMinBin = Math.max(1, Math.floor(300 / binHz));
+    const speechMaxBin = Math.min(binCount - 1, Math.ceil(3000 / binHz));
 
-    this.processorNode.onaudioprocess = (event) => {
-      const channelData = event.inputBuffer.getChannelData(0);
+    const handleFrame = (channelData: Float32Array) => {
       let sumSquares = 0;
       for (let i = 0; i < channelData.length; i++) {
         sumSquares += channelData[i] * channelData[i];
       }
-      const rms = Math.sqrt(sumSquares / channelData.length);
-      this.callbacks.onVolumeLevel?.(Math.min(1, rms * 4));
-
+      const rms = Math.sqrt(sumSquares / Math.max(1, channelData.length));
       const now = performance.now();
-      if (rms >= this.vadThreshold) {
+
+      if (now - this.lastVolumeEmitAt >= 60) {
+        this.lastVolumeEmitAt = now;
+        this.callbacks.onVolumeLevel?.(Math.min(1, rms * 4));
+      }
+
+      // Compute FFT once for both biometrics & speech-band ratio
+      let speechBandRatio = 1;
+      if (this.analyserNode && this.freqDataBuffer) {
+        this.analyserNode.getByteFrequencyData(this.freqDataBuffer);
+        if (now - this.lastBiometricsEmitAt >= 100) {
+          this.lastBiometricsEmitAt = now;
+          voiceBiometricsEngine.processAudioFrame(channelData, this.freqDataBuffer, actualSampleRate);
+        }
+        let totalSpec = 0;
+        let speechSpec = 0;
+        for (let i = 0; i < this.freqDataBuffer.length; i++) {
+          const v = this.freqDataBuffer[i];
+          totalSpec += v;
+          if (i >= speechMinBin && i <= speechMaxBin) speechSpec += v;
+        }
+        speechBandRatio = totalSpec > 0 ? speechSpec / totalSpec : 0;
+      }
+
+      const isAiPlaying = this.activePlaybackNodes.size > 0 || Boolean(this.currentWavAudio);
+      if (isAiPlaying && !this.headphonesMode) {
+        // Strict half-duplex echo gate for speakers
+        this.playbackCooldownUntil = now + this.echoTailCooldownMs;
+        this.speechConfirmFrames = 0;
+        this.preRollPcm = null;
+        if (this.isSpeaking) {
+          this.isSpeaking = false;
+          if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
+            try {
+              this.mediaRecorder.stop();
+            } catch {
+              // ignore
+            }
+          }
+        }
+        return;
+      }
+
+      if (!this.headphonesMode && now < this.playbackCooldownUntil) {
+        this.speechConfirmFrames = 0;
+        this.preRollPcm = null;
+        return;
+      }
+
+      // Adaptive noise floor tracking
+      if (!this.isSpeaking) {
+        if (rms < this.noiseFloorRms) {
+          this.noiseFloorRms = this.noiseFloorRms * 0.7 + rms * 0.3;
+        } else if (rms < this.noiseFloorRms * 2.2) {
+          this.noiseFloorRms = this.noiseFloorRms * 0.96 + rms * 0.04;
+        }
+        this.noiseFloorRms = Math.min(0.08, Math.max(0.005, this.noiseFloorRms));
+      }
+
+      const effectiveThreshold = Math.max(this.vadThreshold, this.noiseFloorRms * 2.35);
+      const isVoiceLike = rms >= effectiveThreshold && speechBandRatio >= 0.42;
+
+      let justStartedSpeaking = false;
+      if (isVoiceLike) {
         this.lastVoiceTime = now;
-        if (!this.isSpeaking) {
+        this.speechConfirmFrames++;
+        if (!this.isSpeaking && this.speechConfirmFrames >= 2) {
           this.isSpeaking = true;
+          justStartedSpeaking = true;
           this.speechStartedAt = now;
-          // Interrupt AI playback naturally when user starts speaking
-          this.interruptPlayback();
+          // In headphones mode, confirmed user speech cleanly interrupts AI playback (real barge-in)
+          if (isAiPlaying && this.headphonesMode) {
+            this.interruptPlayback();
+          }
           this.callbacks.onSpeechStart?.();
           if (this.recordUtterances) {
             this.startUtteranceRecorder();
           }
         }
-      } else if (this.isSpeaking && now - this.lastVoiceTime > 950) {
-        this.isSpeaking = false;
-        const duration = now - this.speechStartedAt;
-        if (this.recordUtterances && duration > 350) {
-          this.stopUtteranceRecorder();
-        } else {
-          if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
-            this.mediaRecorder.stop();
+        if (this.isSpeaking) {
+          this.pcmHangoverUntil = now + 650;
+        }
+      } else {
+        this.speechConfirmFrames = 0;
+        if (this.isSpeaking && now - this.lastVoiceTime > 950) {
+          this.isSpeaking = false;
+          const duration = now - this.speechStartedAt;
+          if (this.recordUtterances && duration > 300) {
+            this.stopUtteranceRecorder();
+          } else {
+            if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
+              this.mediaRecorder.stop();
+            }
+            this.callbacks.onSpeechEnd?.();
           }
-          this.callbacks.onSpeechEnd?.();
         }
       }
 
-      // Always stream 16kHz PCM chunks for Live API
+      // Noise-gated 16kHz PCM streaming with 1-frame pre-roll
       if (this.callbacks.onPcmChunk) {
         const downsampled = downsampleBuffer(channelData, actualSampleRate, 16000);
         const base64Pcm = floatTo16BitPcmBase64(downsampled);
-        this.callbacks.onPcmChunk(base64Pcm);
+        if (this.isSpeaking || now < this.pcmHangoverUntil) {
+          if (justStartedSpeaking && this.preRollPcm) {
+            this.callbacks.onPcmChunk(this.preRollPcm);
+            this.preRollPcm = null;
+          }
+          this.callbacks.onPcmChunk(base64Pcm);
+        } else {
+          this.preRollPcm = base64Pcm;
+        }
       }
     };
+
+    // Prefer dedicated AudioWorklet thread; fall back to ScriptProcessorNode if unsupported
+    let usedWorklet = false;
+    if (this.inputAudioCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
+        const url = URL.createObjectURL(blob);
+        try {
+          await this.inputAudioCtx.audioWorklet.addModule(url);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        this.workletNode = new AudioWorkletNode(this.inputAudioCtx, WORKLET_PROCESSOR_NAME);
+        this.workletNode.port.onmessage = (e: MessageEvent<Float32Array>) => {
+          if (e.data) handleFrame(e.data);
+        };
+        this.gainNode.connect(this.workletNode);
+        this.workletNode.connect(this.silentGainNode);
+        this.silentGainNode.connect(this.inputAudioCtx.destination);
+        usedWorklet = true;
+      } catch {
+        this.workletNode = null;
+      }
+    }
+
+    if (!usedWorklet) {
+      this.processorNode = this.inputAudioCtx.createScriptProcessor(4096, 1, 1);
+      this.processorNode.onaudioprocess = (event) => {
+        handleFrame(event.inputBuffer.getChannelData(0));
+      };
+      this.gainNode.connect(this.processorNode);
+      this.processorNode.connect(this.silentGainNode);
+      this.silentGainNode.connect(this.inputAudioCtx.destination);
+    }
 
     return stream;
   }
@@ -223,6 +423,9 @@ export class AudioEngine {
 
       this.mediaRecorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) {
+          if (this.recordedChunks.length >= 50) {
+            this.recordedChunks.shift();
+          }
           this.recordedChunks.push(e.data);
         }
       };
@@ -304,6 +507,7 @@ export class AudioEngine {
     source.onended = () => {
       this.activePlaybackNodes.delete(source);
       if (this.activePlaybackNodes.size === 0) {
+        this.playbackCooldownUntil = performance.now() + this.echoTailCooldownMs;
         this.callbacks.onPlaybackStateChange?.(false);
       }
     };
@@ -324,6 +528,7 @@ export class AudioEngine {
         if (this.currentWavAudio === audio) {
           this.currentWavAudio = null;
         }
+        this.playbackCooldownUntil = performance.now() + this.echoTailCooldownMs;
         this.callbacks.onPlaybackStateChange?.(false);
         resolve();
       };
@@ -355,7 +560,12 @@ export class AudioEngine {
       }
       this.currentWavAudio = null;
     }
+    this.playbackCooldownUntil = 0;
     this.callbacks.onPlaybackStateChange?.(false);
+  }
+
+  isAiPlaying(): boolean {
+    return this.activePlaybackNodes.size > 0 || Boolean(this.currentWavAudio);
   }
 
   isActive(): boolean {
@@ -374,15 +584,44 @@ export class AudioEngine {
       }
     }
     this.mediaRecorder = null;
+    this.recordedChunks = [];
+    this.freqDataBuffer = null;
+    this.preRollPcm = null;
+    this.speechConfirmFrames = 0;
 
+    if (this.workletNode) {
+      this.workletNode.port.onmessage = null;
+      this.workletNode.disconnect();
+      this.workletNode = null;
+    }
     if (this.processorNode) {
       this.processorNode.onaudioprocess = null;
       this.processorNode.disconnect();
       this.processorNode = null;
     }
+    if (this.silentGainNode) {
+      this.silentGainNode.disconnect();
+      this.silentGainNode = null;
+    }
+    if (this.analyserNode) {
+      this.analyserNode.disconnect();
+      this.analyserNode = null;
+    }
     if (this.gainNode) {
       this.gainNode.disconnect();
       this.gainNode = null;
+    }
+    if (this.compressorNode) {
+      this.compressorNode.disconnect();
+      this.compressorNode = null;
+    }
+    if (this.lowpassNode) {
+      this.lowpassNode.disconnect();
+      this.lowpassNode = null;
+    }
+    if (this.highpassNode) {
+      this.highpassNode.disconnect();
+      this.highpassNode = null;
     }
     if (this.sourceNode) {
       this.sourceNode.disconnect();

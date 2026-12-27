@@ -1,20 +1,33 @@
-import type { ModelFormat3D, NexusSettings, SpatialObject3D } from '../src/types/nexus.ts';
+import fs from 'fs';
+import path from 'path';
+import type { MemoryCategory, MemoryEntry, ModelFormat3D, NexusSettings, SpatialObject3D, YoloModelType } from '../src/types/nexus.ts';
+
+const STORE_DIR = path.resolve(process.cwd(), 'data');
+const STORE_FILE = path.join(STORE_DIR, 'nexus-store.json');
 
 export const DEFAULT_NEXUS_SETTINGS: NexusSettings = {
-  selectedModel: 'gemini-4-hydrogen',
+  selectedModel: 'gemini-3.5-flash-lite',
   analysisIntervalMs: 2500,
-  analysisResolution: 512,
+  analysisResolution: 384,
   cameraResolution: '720p',
   cameraFps: 30,
   micSensitivity: 1.2,
   noiseSuppression: true,
   echoCancellation: true,
-  vadThreshold: 0.035,
+  vadThreshold: 0.045,
   continuousListening: true,
   liveModeEnabled: true,
   proactiveVision: true,
   voiceName: 'Zephyr',
   autoSpeakFallback: true,
+  yoloEnabled: true,
+  yoloModel: 'yolo-v8-fast',
+  yoloConfidence: 0.7,
+  voiceBiometricsEnabled: true,
+  autoLearnMemory: true,
+  userName: 'Оператор',
+  headphonesMode: false,
+  autoAdaptQuality: true,
 };
 
 const ALLOWED_3D_FORMATS = new Set<ModelFormat3D>(['glb', 'gltf', 'obj', 'fbx', 'usdz']);
@@ -38,8 +51,77 @@ export interface Stored3DModelMeta {
 class SessionStore {
   private settings: NexusSettings = { ...DEFAULT_NEXUS_SETTINGS };
   private modelsMeta = new Map<string, Stored3DModelMeta>();
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    this.loadFromDisk();
+  }
+
+  private loadFromDisk() {
+    try {
+      if (!fs.existsSync(STORE_FILE)) return;
+      const raw = fs.readFileSync(STORE_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as {
+        settings?: Partial<NexusSettings>;
+        modelsMeta?: Stored3DModelMeta[];
+        memoryEntries?: MemoryEntry[];
+      };
+      if (parsed.settings && typeof parsed.settings === 'object') {
+        this.settings = { ...DEFAULT_NEXUS_SETTINGS, ...parsed.settings };
+      }
+      if (Array.isArray(parsed.modelsMeta)) {
+        this.modelsMeta.clear();
+        for (const m of parsed.modelsMeta.slice(0, 100)) {
+          if (m && typeof m.id === 'string') {
+            this.modelsMeta.set(m.id, m);
+          }
+        }
+      }
+      if (Array.isArray(parsed.memoryEntries)) {
+        this.memoryEntries.clear();
+        for (const e of parsed.memoryEntries.slice(0, 100)) {
+          if (e && typeof e.id === 'string') {
+            this.memoryEntries.set(e.id, e);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[SessionStore] Failed to load persisted store:', err);
+    }
+  }
+
+  private scheduleSave() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.flushToDisk();
+    }, 250);
+  }
+
+  private flushToDisk() {
+    try {
+      fs.mkdirSync(STORE_DIR, { recursive: true });
+      const payload = JSON.stringify(
+        {
+          settings: this.settings,
+          modelsMeta: Array.from(this.modelsMeta.values()).slice(0, 100),
+          memoryEntries: this.listMemory().slice(0, 100),
+        },
+        null,
+        2
+      );
+      const tmpPath = `${STORE_FILE}.tmp`;
+      fs.writeFileSync(tmpPath, payload, 'utf-8');
+      fs.renameSync(tmpPath, STORE_FILE);
+    } catch (err) {
+      console.warn('[SessionStore] Failed to persist store:', err);
+    }
+  }
 
   getSettings(): NexusSettings {
+    if (this.settings.selectedModel !== 'gemini-4-live' && this.settings.selectedModel !== 'gemini-3.5-flash-lite') {
+      this.settings.selectedModel = 'gemini-3.5-flash-lite';
+    }
     return { ...this.settings };
   }
 
@@ -47,8 +129,8 @@ class SessionStore {
     const next = { ...this.settings };
     if (
       patch.selectedModel &&
-      ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-4-live', 'gemini-4-neon'].includes(
-        patch.selectedModel
+      (['gemini-4-live', 'gemini-3.5-flash-lite'] as const).includes(
+        patch.selectedModel as 'gemini-4-live' | 'gemini-3.5-flash-lite'
       )
     ) {
       next.selectedModel = patch.selectedModel;
@@ -60,7 +142,7 @@ class SessionStore {
     ) {
       next.analysisIntervalMs = Math.round(patch.analysisIntervalMs);
     }
-    if (patch.analysisResolution && [384, 512, 768].includes(patch.analysisResolution)) {
+    if (patch.analysisResolution && [256, 384, 512, 768].includes(patch.analysisResolution)) {
       next.analysisResolution = patch.analysisResolution;
     }
     if (patch.cameraResolution && ['480p', '720p', '1080p'].includes(patch.cameraResolution)) {
@@ -88,7 +170,33 @@ class SessionStore {
     if (typeof patch.autoSpeakFallback === 'boolean') {
       next.autoSpeakFallback = patch.autoSpeakFallback;
     }
+    if (typeof patch.yoloEnabled === 'boolean') next.yoloEnabled = patch.yoloEnabled;
+    if (
+      patch.yoloModel &&
+      (['yolo-v8-fast', 'yolo-v8-nano', 'yolo-hybrid'] as const).includes(patch.yoloModel as YoloModelType)
+    ) {
+      next.yoloModel = patch.yoloModel;
+    }
+    if (typeof patch.yoloConfidence === 'number') {
+      next.yoloConfidence = Math.max(0.1, Math.min(0.95, patch.yoloConfidence));
+    }
+    if (typeof patch.voiceBiometricsEnabled === 'boolean') {
+      next.voiceBiometricsEnabled = patch.voiceBiometricsEnabled;
+    }
+    if (typeof patch.autoLearnMemory === 'boolean') {
+      next.autoLearnMemory = patch.autoLearnMemory;
+    }
+    if (typeof patch.userName === 'string' && patch.userName.trim().length > 0) {
+      next.userName = patch.userName.trim().slice(0, 60);
+    }
+    if (typeof patch.headphonesMode === 'boolean') {
+      next.headphonesMode = patch.headphonesMode;
+    }
+    if (typeof patch.autoAdaptQuality === 'boolean') {
+      next.autoAdaptQuality = patch.autoAdaptQuality;
+    }
     this.settings = next;
+    this.scheduleSave();
     return this.getSettings();
   }
 
@@ -133,6 +241,7 @@ class SessionStore {
     };
 
     this.modelsMeta.set(id, model);
+    this.scheduleSave();
     return { ok: true, model };
   }
 
@@ -154,11 +263,93 @@ class SessionStore {
       updatedAt: Date.now(),
     };
     this.modelsMeta.set(id, updated);
+    this.scheduleSave();
     return updated;
   }
 
   deleteModel(id: string): boolean {
-    return this.modelsMeta.delete(id);
+    const ok = this.modelsMeta.delete(id);
+    if (ok) this.scheduleSave();
+    return ok;
+  }
+
+  // --- Long-Term Memory Storage ---
+  private memoryEntries = new Map<string, MemoryEntry>([
+    [
+      'mem_init_1',
+      {
+        id: 'mem_init_1',
+        category: 'user_pref',
+        key: 'Имя пользователя',
+        value: 'Основной оператор NEXUS',
+        confidence: 1.0,
+        timestamp: Date.now() - 3600000,
+        source: 'manual',
+      },
+    ],
+    [
+      'mem_init_2',
+      {
+        id: 'mem_init_2',
+        category: 'instruction',
+        key: 'Стиль общения',
+        value: 'Краткие, точные ответы, техническая терминология, акцент на пространственные координаты',
+        confidence: 0.95,
+        timestamp: Date.now() - 3600000,
+        source: 'manual',
+      },
+    ],
+  ]);
+
+  listMemory(): MemoryEntry[] {
+    return Array.from(this.memoryEntries.values()).sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  addMemory(input: Partial<MemoryEntry>): MemoryEntry {
+    const id = input.id && input.id.trim() ? input.id.trim() : `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const category: MemoryCategory = input.category || 'fact';
+    const key = (input.key || 'Заметка').trim().slice(0, 100);
+    const value = (input.value || '').trim().slice(0, 500);
+    const confidence = typeof input.confidence === 'number' ? Math.max(0.1, Math.min(1.0, input.confidence)) : 0.9;
+    const source = input.source || 'manual';
+
+    const entry: MemoryEntry = {
+      id,
+      category,
+      key,
+      value,
+      confidence,
+      timestamp: Date.now(),
+      source,
+    };
+    this.memoryEntries.set(id, entry);
+
+    // Keep at most 100 memories
+    if (this.memoryEntries.size > 100) {
+      const oldestKey = this.memoryEntries.keys().next().value;
+      if (oldestKey) this.memoryEntries.delete(oldestKey);
+    }
+
+    this.scheduleSave();
+    return entry;
+  }
+
+  deleteMemory(id: string): boolean {
+    const ok = this.memoryEntries.delete(id);
+    if (ok) this.scheduleSave();
+    return ok;
+  }
+
+  clearMemory(): void {
+    this.memoryEntries.clear();
+    this.scheduleSave();
+  }
+
+  getMemoryPromptContext(): string {
+    const list = this.listMemory().slice(0, 15);
+    if (list.length === 0) return '';
+    const lines = list.map((m) => `- [${m.category.toUpperCase()}] ${m.key}: ${m.value}`);
+    return `ДОЛГОВРЕМЕННАЯ ПАМЯТЬ АССИСТЕНТА:\n${lines.join('\n')}`;
   }
 }
 

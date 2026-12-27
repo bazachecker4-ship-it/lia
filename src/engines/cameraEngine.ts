@@ -178,7 +178,7 @@ export class CameraEngine {
     return avgDiff;
   }
 
-  captureFrameBase64(maxWidth = 512, quality = 0.78): string | null {
+  captureFrameBase64(maxWidth = 384, quality = 0.65): string | null {
     if (!this.videoEl || this.videoEl.readyState < 2 || !this.captureCtx) return null;
     const vw = this.videoEl.videoWidth;
     const vh = this.videoEl.videoHeight;

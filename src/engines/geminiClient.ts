@@ -21,51 +21,43 @@ export interface LiveSessionCallbacks {
 }
 
 export class GeminiClientEngine {
-  private ws: WebSocket | null = null;
-  private shouldBeConnected = false;
-  private reconnectAttempts = 0;
-  private reconnectTimer: number | null = null;
+  private worker: Worker | null = null;
   private callbacks: LiveSessionCallbacks = {};
   private lastVideoSentAt = 0;
   private visionInFlight = false;
-  private voiceName = 'Zephyr';
-  private proactive = true;
+  private connectionOpen = false;
+  private readyFired = false;
 
   setLiveCallbacks(cb: LiveSessionCallbacks) {
     this.callbacks = cb;
   }
 
-  connectLive(opts: { voiceName: string; proactive: boolean }) {
-    this.voiceName = opts.voiceName;
-    this.proactive = opts.proactive;
-    this.shouldBeConnected = true;
-    this.reconnectAttempts = 0;
-    this.openSocket();
-  }
-
-  private openSocket() {
-    if (!this.shouldBeConnected) return;
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
-
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws/live?voice=${encodeURIComponent(this.voiceName)}&proactive=${this.proactive}`;
-
-    this.callbacks.onStatusChange?.(this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting');
-
+  connectLive(opts: { voiceName: string; proactive: boolean; headphonesMode?: boolean }) {
+    this.disconnectLive();
     try {
-      const ws = new WebSocket(url);
-      this.ws = ws;
-
-      ws.onopen = () => {
-        this.reconnectAttempts = 0;
-        this.callbacks.onStatusChange?.('connecting');
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data) as {
+      this.worker = new Worker(new URL('../workers/nexusWorker.ts', import.meta.url), { type: 'module' });
+      this.worker.onmessage = (e: MessageEvent) => {
+        const { type, status, detail, message } = e.data || {};
+        if (type === 'STATUS') {
+          if (status === 'connected') {
+            this.connectionOpen = true;
+            this.callbacks.onStatusChange?.('connected');
+          } else if (status === 'connecting' || status === 'reconnecting') {
+            this.connectionOpen = false;
+            this.readyFired = false;
+            this.callbacks.onStatusChange?.(status, detail);
+          } else if (status === 'disconnected') {
+            this.connectionOpen = false;
+            this.readyFired = false;
+            this.callbacks.onStatusChange?.('disconnected');
+          } else if (status === 'error') {
+            this.connectionOpen = false;
+            this.readyFired = false;
+            this.callbacks.onStatusChange?.('error', detail);
+            this.callbacks.onError?.(detail || 'Ошибка связи с воркером');
+          }
+        } else if (type === 'WS_MESSAGE' && message) {
+          const msg = message as {
             type?: string;
             audio?: string;
             text?: string;
@@ -73,11 +65,14 @@ export class GeminiClientEngine {
             message?: string;
             code?: string;
           };
-
           switch (msg.type) {
             case 'ready':
+              this.connectionOpen = true;
               this.callbacks.onStatusChange?.('connected');
-              this.callbacks.onReady?.();
+              if (!this.readyFired) {
+                this.readyFired = true;
+                this.callbacks.onReady?.();
+              }
               break;
             case 'audio':
               if (msg.audio) this.callbacks.onAudioChunk?.(msg.audio);
@@ -98,101 +93,78 @@ export class GeminiClientEngine {
               if (Array.isArray(msg.commands)) this.callbacks.onCommands?.(msg.commands);
               break;
             case 'error':
-              this.callbacks.onStatusChange?.('error', msg.message);
-              this.callbacks.onError?.(msg.message || 'Ошибка Gemini Live API', msg.code);
-              if (msg.code === 'API_KEY_MISSING' || msg.code === 'API_KEY_INVALID') {
-                this.shouldBeConnected = false;
-              }
+              this.callbacks.onError?.(msg.message || 'Ошибка Live API', msg.code);
               break;
             case 'session_closed':
-              if (this.shouldBeConnected) {
-                this.scheduleReconnect();
-              } else {
-                this.callbacks.onStatusChange?.('disconnected');
-              }
+              this.callbacks.onStatusChange?.('disconnected');
               break;
           }
-        } catch {
-          // ignore malformed messages
         }
       };
 
-      ws.onerror = () => {
-        this.callbacks.onStatusChange?.('error', 'Ошибка WebSocket-соединения с сервером.');
-      };
-
-      ws.onclose = () => {
-        this.ws = null;
-        if (this.shouldBeConnected) {
-          this.scheduleReconnect();
-        } else {
-          this.callbacks.onStatusChange?.('disconnected');
-        }
-      };
+      this.worker.postMessage({
+        type: 'CONNECT',
+        payload: {
+          voiceName: opts.voiceName,
+          proactive: false,
+          headphonesMode: Boolean(opts.headphonesMode),
+          host: window.location.host,
+          protocol: window.location.protocol,
+        },
+      });
     } catch (err) {
-      this.callbacks.onStatusChange?.('error', err instanceof Error ? err.message : 'WebSocket error');
-      this.scheduleReconnect();
+      this.callbacks.onStatusChange?.('error', err instanceof Error ? err.message : 'Не удалось запустить воркер');
     }
-  }
-
-  private scheduleReconnect() {
-    if (!this.shouldBeConnected || this.reconnectTimer !== null) return;
-    const delay = Math.min(10000, 1000 * Math.pow(1.6, this.reconnectAttempts));
-    this.reconnectAttempts++;
-    this.callbacks.onStatusChange?.('reconnecting', `Переподключение (попытка ${this.reconnectAttempts})...`);
-    this.reconnectTimer = window.setTimeout(() => {
-      this.reconnectTimer = null;
-      this.openSocket();
-    }, delay);
   }
 
   disconnectLive() {
-    this.shouldBeConnected = false;
-    if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.ws) {
+    this.connectionOpen = false;
+    this.readyFired = false;
+    if (this.worker) {
       try {
-        this.ws.close();
+        this.worker.postMessage({ type: 'DISCONNECT' });
+        this.worker.terminate();
       } catch {
         // ignore
       }
-      this.ws = null;
+      this.worker = null;
     }
     this.callbacks.onStatusChange?.('disconnected');
   }
 
   isLiveOpen(): boolean {
-    return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
+    return this.connectionOpen;
   }
 
   sendLiveAudio(base64Pcm16k: string) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'audio', data: base64Pcm16k }));
+    if (this.worker && this.connectionOpen) {
+      this.worker.postMessage({ type: 'SEND_AUDIO', payload: { data: base64Pcm16k } });
     }
   }
 
-  /**
-   * Throttled to <= 1 FPS per Live API guidelines.
-   */
   sendLiveVideoFrame(base64Jpeg: string) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.worker || !this.connectionOpen) return;
     const now = performance.now();
-    if (now - this.lastVideoSentAt < 1050) return;
+    if (now - this.lastVideoSentAt < 900) return;
     this.lastVideoSentAt = now;
-    this.ws.send(JSON.stringify({ type: 'video', data: base64Jpeg }));
+    this.worker.postMessage({ type: 'SEND_VIDEO', payload: { data: base64Jpeg } });
   }
 
   sendLiveText(text: string) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'text', text }));
+    if (this.worker && this.connectionOpen) {
+      this.worker.postMessage({ type: 'SEND_TEXT', payload: { text } });
     }
   }
 
   sendLiveContextUpdate(systemInstruction: string) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'context_update', systemInstruction }));
+    if (this.worker && this.connectionOpen) {
+      this.worker.postMessage({ type: 'CONTEXT_UPDATE', payload: { systemInstruction } });
+    }
+  }
+
+  sendLiveConfig(cfg: { headphonesMode: boolean }) {
+    if (this.worker) {
+      this.worker.postMessage({ type: 'SET_CONFIG', payload: cfg });
     }
   }
 

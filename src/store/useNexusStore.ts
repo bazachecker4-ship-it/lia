@@ -7,15 +7,19 @@ import type {
   DetectedObject,
   DeviceCapabilities,
   GeminiModelInfo,
+  MemoryState,
   MicrophoneDeviceInfo,
   NexusSettings,
   OcrBlock,
+  ParallelThreadMetrics,
   SpatialCoords,
   SpatialObject3D,
   VoiceActivityState,
+  VoiceBiometricsState,
+  YoloState,
 } from '../types/nexus';
 
-export type ActiveDrawerTab = 'objects' | 'chat' | 'models3d' | 'settings' | 'device' | null;
+export type ActiveDrawerTab = 'objects' | 'chat' | 'models3d' | 'settings' | 'device' | 'memory' | null;
 
 export interface NexusState {
   apiKeyConfigured: boolean;
@@ -44,6 +48,7 @@ export interface NexusState {
   connectionStatus: AiConnectionStatus;
   aiError: string | null;
   lastVisionLatencyMs: number | null;
+  voiceLatencyMs: number | null;
   sceneSummary: string;
   environmentType: string;
   attentionPrompt: string | null;
@@ -69,6 +74,15 @@ export interface NexusState {
   messages: ChatMessage[];
   liveInterimInput: string;
   liveInterimOutput: string;
+
+  // Parallel Thread Engines
+  yoloState: YoloState;
+  voiceBiometrics: VoiceBiometricsState;
+  memoryState: MemoryState;
+  parallelMetrics: ParallelThreadMetrics;
+
+  // Adaptive quality runtime status
+  adaptiveQuality: { active: boolean; resolution: number; intervalMs: number; degraded: boolean };
 
   // UI
   activeDrawer: ActiveDrawerTab;
@@ -103,7 +117,14 @@ export interface NexusState {
   clearHudCommands: () => void;
   setInfoPanel: (panel: NexusState['infoPanel']) => void;
   setSpatialCoords: (coords: SpatialCoords) => void;
+  setVoiceLatency: (ms: number | null) => void;
   setXrState: (patch: Partial<Pick<NexusState, 'xrSessionActive' | 'xrMode' | 'xrStatusNote'>>) => void;
+
+  setYoloState: (state: YoloState) => void;
+  setVoiceBiometrics: (state: VoiceBiometricsState) => void;
+  setMemoryState: (state: MemoryState) => void;
+  setParallelMetrics: (metrics: Partial<ParallelThreadMetrics>) => void;
+  setAdaptiveQuality: (patch: NexusState['adaptiveQuality']) => void;
 
   add3DObject: (obj: SpatialObject3D) => void;
   update3DObject: (id: string, patch: Partial<SpatialObject3D>) => void;
@@ -122,20 +143,62 @@ export const useNexusStore = create<NexusState>((set) => ({
   modelsCatalog: [],
   capabilities: null,
   settings: {
-    selectedModel: 'gemini-4-hydrogen',
+    selectedModel: 'gemini-3.5-flash-lite',
     analysisIntervalMs: 2500,
-    analysisResolution: 512,
+    analysisResolution: 384,
     cameraResolution: '720p',
     cameraFps: 30,
     micSensitivity: 1.2,
     noiseSuppression: true,
     echoCancellation: true,
-    vadThreshold: 0.035,
+    vadThreshold: 0.045,
     continuousListening: true,
     liveModeEnabled: true,
     proactiveVision: true,
     voiceName: 'Zephyr',
     autoSpeakFallback: true,
+    yoloEnabled: true,
+    yoloModel: 'yolo-v8-fast',
+    yoloConfidence: 0.7,
+    voiceBiometricsEnabled: true,
+    autoLearnMemory: true,
+    userName: 'Оператор',
+    headphonesMode: false,
+    autoAdaptQuality: true,
+  },
+
+  yoloState: {
+    enabled: true,
+    model: 'yolo-v8-fast',
+    fps: 0,
+    confidenceThreshold: 0.7,
+    lastInferenceMs: 0,
+    detectedCount: 0,
+    objects: [],
+  },
+
+  voiceBiometrics: {
+    currentPitchHz: 0,
+    matchPercentage: 0,
+    verifiedSpeaker: null,
+    isIdentified: false,
+    isEnrolling: false,
+    enrollmentProgress: 0,
+    profiles: [],
+  },
+
+  memoryState: {
+    userName: 'Оператор',
+    userRole: 'Авторизованный пользователь',
+    entries: [],
+    autoLearnEnabled: true,
+  },
+
+  parallelMetrics: {
+    liveWs: { status: 'disconnected', fps: 0, latencyMs: 0 },
+    yolo: { active: true, fps: 0, latencyMs: 0 },
+    voiceBiometrics: { active: true, currentPitch: 0, matchPercent: 0, speaker: null },
+    spatialXr: { active: true, fps: 60 },
   },
 
   cameras: [],
@@ -157,6 +220,7 @@ export const useNexusStore = create<NexusState>((set) => ({
   connectionStatus: 'disconnected',
   aiError: null,
   lastVisionLatencyMs: null,
+  voiceLatencyMs: null,
   sceneSummary: 'Ожидание запуска видеопотока и AI-анализа',
   environmentType: 'Не определено',
   attentionPrompt: null,
@@ -187,6 +251,8 @@ export const useNexusStore = create<NexusState>((set) => ({
   liveInterimInput: '',
   liveInterimOutput: '',
 
+  adaptiveQuality: { active: true, resolution: 384, intervalMs: 2500, degraded: false },
+
   activeDrawer: null,
   hudCollapsed: false,
 
@@ -205,13 +271,13 @@ export const useNexusStore = create<NexusState>((set) => ({
   setAiState: (patch) => set(patch),
   setVisionResults: (patch) =>
     set({
-      sceneSummary: patch.sceneSummary,
-      environmentType: patch.environmentType,
-      attentionPrompt: patch.attentionPrompt ?? null,
-      detectedActions: patch.detectedActions,
-      gestures: patch.gestures,
-      ocrBlocks: patch.ocrBlocks,
-      trackedObjects: patch.trackedObjects,
+      sceneSummary: patch.sceneSummary.slice(0, 300),
+      environmentType: patch.environmentType.slice(0, 60),
+      attentionPrompt: patch.attentionPrompt ? patch.attentionPrompt.slice(0, 180) : null,
+      detectedActions: patch.detectedActions.slice(0, 6),
+      gestures: patch.gestures.slice(0, 6),
+      ocrBlocks: patch.ocrBlocks.slice(0, 6),
+      trackedObjects: patch.trackedObjects.slice(0, 8),
       lastVisionLatencyMs: patch.latencyMs,
     }),
   setSelectedObjectId: (selectedObjectId) => set({ selectedObjectId }),
@@ -248,7 +314,7 @@ export const useNexusStore = create<NexusState>((set) => ({
       }
 
       return {
-        hudCommands: nextCmds.slice(-20),
+        hudCommands: nextCmds.slice(-8),
         infoPanel: nextInfo,
       };
     }),
@@ -284,7 +350,7 @@ export const useNexusStore = create<NexusState>((set) => ({
 
   addMessage: (msg) =>
     set((state) => ({
-      messages: [...state.messages.slice(-60), msg],
+      messages: [...state.messages.slice(-19), msg],
     })),
 
   clearMessages: () => set({ messages: [] }),
@@ -293,6 +359,18 @@ export const useNexusStore = create<NexusState>((set) => ({
       liveInterimInput: patch.input !== undefined ? patch.input : state.liveInterimInput,
       liveInterimOutput: patch.output !== undefined ? patch.output : state.liveInterimOutput,
     })),
+  setVoiceLatency: (voiceLatencyMs) => set({ voiceLatencyMs }),
+  setYoloState: (yoloState) => set({ yoloState }),
+  setVoiceBiometrics: (voiceBiometrics) => set({ voiceBiometrics }),
+  setMemoryState: (memoryState) => set({ memoryState }),
+  setParallelMetrics: (patch) =>
+    set((state) => ({
+      parallelMetrics: {
+        ...state.parallelMetrics,
+        ...patch,
+      },
+    })),
+  setAdaptiveQuality: (adaptiveQuality) => set({ adaptiveQuality }),
   setActiveDrawer: (activeDrawer) => set({ activeDrawer }),
   setHudCollapsed: (hudCollapsed) => set({ hudCollapsed }),
 }));

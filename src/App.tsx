@@ -8,8 +8,11 @@ import { AudioEngine } from './engines/audioEngine';
 import { CameraEngine } from './engines/cameraEngine';
 import { probeDeviceCapabilities } from './engines/deviceCompatibility';
 import { GeminiClientEngine } from './engines/geminiClient';
+import { memoryEngine } from './engines/memoryEngine';
 import { ObjectTrackingEngine } from './engines/objectTracker';
 import { SpatialEngine } from './engines/spatialEngine';
+import { voiceBiometricsEngine } from './engines/voiceBiometricsEngine';
+import { yoloEngine } from './engines/yoloEngine';
 import { useNexusStore } from './store/useNexusStore';
 import type {
   AiHudCommand,
@@ -39,6 +42,13 @@ function resolveProceduralPreset(rawId?: string): NonNullable<SpatialObject3D['p
   return 'electric_motor';
 }
 
+const STOP_PHRASES = ['стой', 'стоп', 'хватит', 'прекрати', 'достаточно', 'вати', 'сто', 'stop', 'enough', 'wait'];
+function isStopPhrase(text: string): boolean {
+  if (!text) return false;
+  const lower = text.toLowerCase();
+  return STOP_PHRASES.some((p) => lower.includes(p));
+}
+
 export default function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
@@ -57,8 +67,11 @@ export default function App() {
   if (!spatialEngineRef.current) spatialEngineRef.current = new SpatialEngine();
 
   const lastScanAtRef = useRef<number>(0);
+  const ewmaLatencyRef = useRef<number>(900);
+  const adaptedDegradedRef = useRef<boolean>(false);
   const interimInputAccRef = useRef<string>('');
   const interimOutputAccRef = useRef<string>('');
+  const speechStartTimestampRef = useRef<number>(0);
   const facingModeRef = useRef<'environment' | 'user'>('environment');
   const [standbyDismissed, setStandbyDismissed] = useState(false);
 
@@ -96,6 +109,11 @@ export default function App() {
     addMessage,
     setLiveInterim,
     setHudCollapsed,
+    setVoiceLatency,
+    setVoiceBiometrics,
+    setMemoryState,
+    setYoloState,
+    setAdaptiveQuality,
   } = useNexusStore();
 
   const spawn3DProcedural = useCallback(
@@ -197,6 +215,15 @@ export default function App() {
         setApiKeyConfigured(health.apiKeyConfigured);
         setModelsCatalog(health.models);
         updateSettings(health.settings);
+        yoloEngine.setEnabled(health.settings.yoloEnabled);
+        yoloEngine.setModel(health.settings.yoloModel);
+        yoloEngine.setConfidenceThreshold(health.settings.yoloConfidence);
+        setAdaptiveQuality({
+          active: health.settings.autoAdaptQuality,
+          resolution: health.settings.analysisResolution,
+          intervalMs: health.settings.analysisIntervalMs,
+          degraded: false,
+        });
       })
       .catch(() => {
         // handled when AI actions run
@@ -223,6 +250,12 @@ export default function App() {
     };
     rafId = requestAnimationFrame(measureFps);
 
+    // Subscribe to Parallel Engines: Memory, Voice Biometrics, YOLO
+    memoryEngine.syncWithServer();
+    const unsubMem = memoryEngine.subscribe((mem) => setMemoryState(mem));
+    const unsubBio = voiceBiometricsEngine.subscribe((bio) => setVoiceBiometrics(bio));
+    const unsubYolo = yoloEngine.subscribe((yolo) => setYoloState(yolo));
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
@@ -237,6 +270,9 @@ export default function App() {
 
     return () => {
       cancelAnimationFrame(rafId);
+      unsubMem();
+      unsubBio();
+      unsubYolo();
       window.removeEventListener('keydown', onKeyDown);
       navigator.mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
       cameraEngineRef.current?.stop();
@@ -249,6 +285,9 @@ export default function App() {
     setApiKeyConfigured,
     setCapabilities,
     setFps,
+    setMemoryState,
+    setVoiceBiometrics,
+    setYoloState,
     setHudCollapsed,
     setModelsCatalog,
     setSelected3DId,
@@ -261,6 +300,41 @@ export default function App() {
   // Attach video element once on mount
   useEffect(() => {
     cameraEngineRef.current?.attachVideoElement(videoRef.current);
+  }, []);
+
+  // Independent throttled YOLO detection loop (never overwrites Gemini Vision AI trackedObjects)
+  useEffect(() => {
+    let yoloTimerId = 0;
+    let isCancelled = false;
+
+    const tickYolo = () => {
+      if (isCancelled) return;
+      const state = useNexusStore.getState();
+      const videoEl = videoRef.current;
+
+      const delayMs = state.settings.yoloModel === 'yolo-v8-nano' ? 170 : 120;
+      const isSpeaking = state.voiceState === 'user_speaking' || state.voiceState === 'ai_speaking';
+
+      if (
+        !document.hidden &&
+        !isSpeaking &&
+        state.cameraActive &&
+        state.settings.yoloEnabled &&
+        videoEl &&
+        videoEl.readyState >= 2
+      ) {
+        yoloEngine.processVideoFrame(videoEl);
+      }
+
+      yoloTimerId = window.setTimeout(tickYolo, delayMs);
+    };
+
+    yoloTimerId = window.setTimeout(tickYolo, 120);
+
+    return () => {
+      isCancelled = true;
+      window.clearTimeout(yoloTimerId);
+    };
   }, []);
 
   // Start / Stop Camera
@@ -307,6 +381,7 @@ export default function App() {
 
   const stopCamera = useCallback(() => {
     cameraEngineRef.current?.stop();
+    yoloEngine.clearDetections();
     setCameraState({
       cameraActive: false,
       cameraStarting: false,
@@ -358,7 +433,7 @@ export default function App() {
 
       try {
         const frameBase64 = cameraEngineRef.current?.isActive()
-          ? cameraEngineRef.current.captureFrameBase64(state.settings.analysisResolution, 0.8) ?? undefined
+          ? cameraEngineRef.current.captureFrameBase64(state.settings.analysisResolution, 0.65) ?? undefined
           : undefined;
 
         const audioBase64 = params.audioBlob ? await blobToBase64(params.audioBlob) : undefined;
@@ -454,6 +529,7 @@ export default function App() {
       audioEngine.setCallbacks({
         onVolumeLevel: (level) => setMicState({ micLevel: level }),
         onSpeechStart: () => {
+          speechStartTimestampRef.current = performance.now();
           setMicState({ voiceState: 'user_speaking' });
         },
         onSpeechEnd: (blob, mimeType) => {
@@ -487,6 +563,7 @@ export default function App() {
           sensitivity: state.settings.micSensitivity,
           vadThreshold: state.settings.vadThreshold,
           recordUtterances: !state.settings.liveModeEnabled || !gemini.isLiveOpen(),
+          headphonesMode: state.settings.headphonesMode,
         });
         setMicState({ micActive: true, micError: null, voiceState: 'listening' });
         await refreshDevices();
@@ -545,38 +622,84 @@ export default function App() {
         },
         onReady: () => {
           audioEngine.updateConfig({ recordUtterances: false });
+          const user = useNexusStore.getState().settings.userName || 'Оператор';
+          addMessage({
+            id: `msg_greet_${Date.now()}`,
+            role: 'assistant',
+            text: `Система NEXUS AI активирована. Приветствую, ${user}. Камера, YOLO v8 и голосовой интерфейс готовы к работе.`,
+            timestamp: Date.now(),
+            model: 'gemini-4-live',
+            source: 'voice-live',
+          });
         },
         onAudioChunk: (pcm24k) => {
+          if (speechStartTimestampRef.current > 0) {
+            const lat = Math.round(performance.now() - speechStartTimestampRef.current);
+            setVoiceLatency(lat);
+            speechStartTimestampRef.current = 0;
+          }
           audioEngine.playPcm24kChunk(pcm24k);
         },
         onInputTranscript: (text) => {
-          interimInputAccRef.current += text;
+          if (audioEngine.isAiPlaying() && !useNexusStore.getState().settings.headphonesMode) return;
+          interimInputAccRef.current = (interimInputAccRef.current + text).slice(-1200);
           setLiveInterim({ input: interimInputAccRef.current });
-        },
-        onOutputTranscript: (text) => {
-          if (interimInputAccRef.current.trim()) {
+          if (isStopPhrase(text) || isStopPhrase(interimInputAccRef.current)) {
+            audioEngine.interruptPlayback();
             addMessage({
-              id: `msg_lu_${Date.now()}`,
-              role: 'user',
-              text: interimInputAccRef.current.trim(),
+              id: `msg_sys_${Date.now()}`,
+              role: 'system',
+              text: '[Прервано пользователем по стоп-фразе]',
               timestamp: Date.now(),
-              source: 'voice-live',
             });
             interimInputAccRef.current = '';
             setLiveInterim({ input: '' });
           }
-          interimOutputAccRef.current += text;
+        },
+        onOutputTranscript: (text) => {
+          if (interimInputAccRef.current.trim()) {
+            const userTxt = interimInputAccRef.current.trim();
+            addMessage({
+              id: `msg_lu_${Date.now()}`,
+              role: 'user',
+              text: userTxt,
+              timestamp: Date.now(),
+              source: 'voice-live',
+            });
+            const learned = memoryEngine.evaluateForLearning(userTxt);
+            if (learned) {
+              addMessage({
+                id: `msg_mem_${Date.now()}`,
+                role: 'system',
+                text: `🧠 [ПАМЯТЬ СОХРАНЕНА]: "${learned.key}: ${learned.value}"`,
+                timestamp: Date.now(),
+              });
+            }
+            interimInputAccRef.current = '';
+            setLiveInterim({ input: '' });
+          }
+          interimOutputAccRef.current = (interimOutputAccRef.current + text).slice(-1200);
           setLiveInterim({ output: interimOutputAccRef.current });
         },
         onTurnComplete: () => {
           if (interimInputAccRef.current.trim()) {
+            const userTxt = interimInputAccRef.current.trim();
             addMessage({
               id: `msg_lu_${Date.now()}`,
               role: 'user',
-              text: interimInputAccRef.current.trim(),
+              text: userTxt,
               timestamp: Date.now(),
               source: 'voice-live',
             });
+            const learned = memoryEngine.evaluateForLearning(userTxt);
+            if (learned) {
+              addMessage({
+                id: `msg_mem_${Date.now()}`,
+                role: 'system',
+                text: `🧠 [ПАМЯТЬ СОХРАНЕНА]: "${learned.key}: ${learned.value}"`,
+                timestamp: Date.now(),
+              });
+            }
             interimInputAccRef.current = '';
             setLiveInterim({ input: '' });
           }
@@ -624,6 +747,7 @@ export default function App() {
       gemini.connectLive({
         voiceName: state.settings.voiceName,
         proactive: state.settings.proactiveVision,
+        headphonesMode: state.settings.headphonesMode,
       });
     } else {
       setAiState({ connectionStatus: 'connected' });
@@ -659,7 +783,11 @@ export default function App() {
         return;
       }
 
-      const frameBase64 = cam.captureFrameBase64(state.settings.analysisResolution, 0.78);
+      const effRes =
+        state.settings.autoAdaptQuality && adaptedDegradedRef.current
+          ? 256
+          : state.settings.analysisResolution;
+      const frameBase64 = cam.captureFrameBase64(effRes, adaptedDegradedRef.current ? 0.56 : 0.68);
       if (!frameBase64) return;
       lastScanAtRef.current = now;
 
@@ -685,6 +813,30 @@ export default function App() {
         });
         if (!res) return;
 
+        // Auto-adapt resolution/interval smoothly based on real Vision API latency
+        ewmaLatencyRef.current = ewmaLatencyRef.current * 0.65 + res.latencyMs * 0.35;
+        const latestSettings = useNexusStore.getState().settings;
+        if (latestSettings.autoAdaptQuality) {
+          const prevDegraded = adaptedDegradedRef.current;
+          if (ewmaLatencyRef.current > 2400) {
+            adaptedDegradedRef.current = true;
+          } else if (ewmaLatencyRef.current < 1300) {
+            adaptedDegradedRef.current = false;
+          }
+          if (prevDegraded !== adaptedDegradedRef.current) {
+            const nextRes = adaptedDegradedRef.current ? 256 : latestSettings.analysisResolution;
+            const nextInterval = adaptedDegradedRef.current
+              ? Math.min(6000, Math.round(latestSettings.analysisIntervalMs * 1.5))
+              : latestSettings.analysisIntervalMs;
+            setAdaptiveQuality({
+              active: true,
+              resolution: nextRes,
+              intervalMs: nextInterval,
+              degraded: adaptedDegradedRef.current,
+            });
+          }
+        }
+
         const trackingUpdate = trackerRef.current!.update(res.objects, now);
         setVisionResults({
           sceneSummary: res.sceneSummary,
@@ -702,29 +854,71 @@ export default function App() {
         setAiState({ aiError: msg });
       }
     },
-    [setAiState, setVisionResults]
+    [setAdaptiveQuality, setAiState, setVisionResults]
   );
 
   useEffect(() => {
-    const visionTimer = window.setInterval(() => {
-      const state = useNexusStore.getState();
-      if (!state.aiActive || !cameraEngineRef.current?.isActive()) return;
-      runVisionScan(false);
-    }, 1500);
+    const handleVisibilityChange = () => {
+      const isHidden = document.hidden;
+      spatialEngineRef.current?.setBackgroundThrottled(isHidden);
+      if (!isHidden) {
+        const st = useNexusStore.getState();
+        if (st.aiActive && cameraEngineRef.current?.isActive()) {
+          runVisionScan(true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // Separate 1 FPS video feeder for Gemini Live API
+    let visionTimerId = 0;
+    let isCancelled = false;
+
+    const scheduleVisionTick = () => {
+      if (isCancelled) return;
+      const curSettings = useNexusStore.getState().settings;
+      const baseInterval = Math.max(1200, curSettings.analysisIntervalMs || 2500);
+      const intervalMs =
+        curSettings.autoAdaptQuality && adaptedDegradedRef.current
+          ? Math.min(6000, Math.round(baseInterval * 1.5))
+          : baseInterval;
+      visionTimerId = window.setTimeout(() => {
+        if (isCancelled) return;
+        const state = useNexusStore.getState();
+        if (
+          !document.hidden &&
+          state.aiActive &&
+          cameraEngineRef.current?.isActive() &&
+          state.voiceState !== 'user_speaking' &&
+          state.voiceState !== 'ai_speaking'
+        ) {
+          runVisionScan(false);
+        }
+        scheduleVisionTick();
+      }, intervalMs);
+    };
+    scheduleVisionTick();
+
+    // Video feeder for Gemini Live API (paused during speech so audio packets have 100% bandwidth)
     const liveVideoTimer = window.setInterval(() => {
+      if (document.hidden) return;
       const state = useNexusStore.getState();
       const cam = cameraEngineRef.current!;
       const gemini = geminiEngineRef.current!;
+      if (state.voiceState === 'user_speaking' || state.voiceState === 'ai_speaking') return;
       if (state.aiActive && state.settings.liveModeEnabled && gemini.isLiveOpen() && cam.isActive()) {
-        const frame = cam.captureFrameBase64(state.settings.analysisResolution, 0.72);
+        const effRes =
+          state.settings.autoAdaptQuality && adaptedDegradedRef.current
+            ? 256
+            : state.settings.analysisResolution;
+        const frame = cam.captureFrameBase64(effRes, adaptedDegradedRef.current ? 0.55 : 0.6);
         if (frame) gemini.sendLiveVideoFrame(frame);
       }
-    }, 1100);
+    }, 1200);
 
     return () => {
-      window.clearInterval(visionTimer);
+      isCancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearTimeout(visionTimerId);
       window.clearInterval(liveVideoTimer);
     };
   }, [runVisionScan]);
@@ -754,13 +948,31 @@ export default function App() {
           timestamp: Date.now(),
           source: 'text',
         });
+        const learned = memoryEngine.evaluateForLearning(text);
+        if (learned) {
+          addMessage({
+            id: `msg_mem_${Date.now()}`,
+            role: 'system',
+            text: `🧠 [ПАМЯТЬ СОХРАНЕНА]: "${learned.key}: ${learned.value}"`,
+            timestamp: Date.now(),
+          });
+        }
         // Send latest frame right before text in Live session
         if (cameraEngineRef.current?.isActive()) {
-          const frame = cameraEngineRef.current.captureFrameBase64(state.settings.analysisResolution, 0.8);
+          const frame = cameraEngineRef.current.captureFrameBase64(state.settings.analysisResolution, 0.65);
           if (frame) geminiEngineRef.current.sendLiveVideoFrame(frame);
         }
         geminiEngineRef.current.sendLiveText(text);
       } else {
+        const learned = memoryEngine.evaluateForLearning(text);
+        if (learned) {
+          addMessage({
+            id: `msg_mem_${Date.now()}`,
+            role: 'system',
+            text: `🧠 [ПАМЯТЬ СОХРАНЕНА]: "${learned.key}: ${learned.value}"`,
+            timestamp: Date.now(),
+          });
+        }
         await runFallbackChat({ text, speakResponse: state.settings.autoSpeakFallback });
       }
     },
@@ -786,7 +998,41 @@ export default function App() {
         sensitivity: next.micSensitivity,
         vadThreshold: next.vadThreshold,
         recordUtterances: !next.liveModeEnabled || !geminiEngineRef.current?.isLiveOpen(),
+        headphonesMode: next.headphonesMode,
       });
+
+      if (patch.headphonesMode !== undefined) {
+        geminiEngineRef.current?.sendLiveConfig({ headphonesMode: next.headphonesMode });
+      }
+      if (
+        patch.autoAdaptQuality !== undefined ||
+        patch.analysisResolution !== undefined ||
+        patch.analysisIntervalMs !== undefined
+      ) {
+        if (!next.autoAdaptQuality) {
+          adaptedDegradedRef.current = false;
+        }
+        setAdaptiveQuality({
+          active: next.autoAdaptQuality,
+          resolution:
+            next.autoAdaptQuality && adaptedDegradedRef.current ? 256 : next.analysisResolution,
+          intervalMs:
+            next.autoAdaptQuality && adaptedDegradedRef.current
+              ? Math.min(6000, Math.round(next.analysisIntervalMs * 1.5))
+              : next.analysisIntervalMs,
+          degraded: next.autoAdaptQuality && adaptedDegradedRef.current,
+        });
+      }
+
+      if (patch.yoloEnabled !== undefined) {
+        yoloEngine.setEnabled(next.yoloEnabled);
+      }
+      if (patch.yoloModel !== undefined) {
+        yoloEngine.setModel(next.yoloModel);
+      }
+      if (patch.yoloConfidence !== undefined) {
+        yoloEngine.setConfidenceThreshold(next.yoloConfidence);
+      }
 
       if ((patch.cameraResolution || patch.cameraFps) && useNexusStore.getState().cameraActive) {
         await startCamera();
@@ -948,26 +1194,26 @@ export default function App() {
 
       {/* Standby Launch Card (above 3D canvas so buttons are always clickable) */}
       {!cameraActive && !standbyDismissed && !aiActive && objects3D.length === 0 && (
-        <div className="fixed inset-0 z-[25] flex items-center justify-center pointer-events-none">
-          <div className="max-w-lg mx-4 p-6 bg-slate-950/90 border border-slate-700/60 rounded-2xl text-center space-y-4 pointer-events-auto">
-            <h1 className="font-display text-2xl font-bold tracking-wide text-slate-50">
+        <div className="fixed inset-0 z-[25] flex items-center justify-center pointer-events-none p-3">
+          <div className="max-w-md w-full bg-black/40 backdrop-blur-xl border border-white/10 rounded-sm p-4 sm:p-5 text-center space-y-2.5 pointer-events-auto shadow-2xl">
+            <h1 className="font-pixel text-[10px] sm:text-xs text-amber-300 tracking-wider ar-text-shadow">
               NEXUS AI VISION
             </h1>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              Персональный мультимодальный пространственный ассистент на базе Google Gemini.
-              Активируйте камеру и микрофон для анализа сцены в реальном времени, голосового диалога и 3D-наложений.
+            <p className="font-mono text-[7.5px] sm:text-[8.5px] text-slate-200 leading-relaxed ar-text-shadow">
+              Мультимодальный пространственный AI-ассистент на базе Google Gemini.
+              Анализ камеры в реальном времени, непрерывный голосовой диалог, трекинг и 3D-наложения.
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
               <button
                 type="button"
                 onClick={() => {
                   setStandbyDismissed(true);
                   handleQuickStartAll();
                 }}
-                className="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold bg-cyan-500 text-slate-950 rounded-xl hover:bg-cyan-400 transition-colors cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1.5 text-[7px] sm:text-[7.5px] font-pixel pixel-btn text-cyan-200 cursor-pointer rounded-xs"
               >
-                <Camera className="w-4 h-4" />
-                <span>Запустить камеру, микрофон и AI</span>
+                <Camera className="w-3 h-3 text-cyan-300" />
+                <span>СТАРТ: КАМЕРА, МИКРОФОН, AI</span>
               </button>
               <button
                 type="button"
@@ -975,19 +1221,19 @@ export default function App() {
                   setStandbyDismissed(true);
                   startAi();
                 }}
-                className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-slate-900 border border-slate-700 text-slate-200 rounded-xl hover:border-cyan-400 cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1.5 text-[7px] sm:text-[7.5px] font-pixel pixel-btn-amber text-amber-200 cursor-pointer rounded-xs"
               >
-                <Sparkles className="w-4 h-4 text-amber-400" />
-                <span>Только AI и 3D</span>
+                <Sparkles className="w-3 h-3 text-amber-400" />
+                <span>ТОЛЬКО AI И 3D</span>
               </button>
             </div>
             {capabilities?.isPicoBrowser && (
-              <div className="pt-2 text-xs text-cyan-300 flex items-center justify-center gap-1.5">
-                <Glasses className="w-4 h-4" />
+              <div className="pt-1.5 text-[7px] text-cyan-300 flex items-center justify-center gap-1 ar-text-shadow">
+                <Glasses className="w-3.5 h-3.5" />
                 <span>
-                  Обнаружен PICO Browser · Рекомендуемый режим:{' '}
+                  PICO Browser · Режим:{' '}
                   {capabilities.recommendedPicoMode === 'xr_passthrough'
-                    ? 'PICO Passthrough XR'
+                    ? 'Passthrough XR'
                     : 'Browser Camera'}
                 </span>
               </div>
@@ -998,6 +1244,7 @@ export default function App() {
 
       {/* Layer 2: Computer Vision HUD Overlay */}
       <HudOverlay
+        videoRef={videoRef}
         onInspectObject={handleInspectObject}
         onSpawnSuggested3D={(preset, label, x, y) =>
           spawn3DProcedural(resolveProceduralPreset(preset), label, x, y)

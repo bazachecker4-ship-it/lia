@@ -49,40 +49,37 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
     setInputText('');
   };
 
-  const toggleTab = (tab: Exclude<ActiveDrawerTab, null>) => {
-    setActiveDrawer(activeDrawer === tab ? null : tab);
-  };
-
   const barMultipliers = [0.4, 0.7, 1.0, 0.8, 0.5];
 
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[min(980px,95vw)] pointer-events-none flex flex-col gap-2">
-      <div className="pixel-box p-3 pointer-events-auto flex flex-col gap-2.5 text-[9px] text-cyan-300">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="fixed bottom-1 sm:bottom-2 left-1/2 -translate-x-1/2 z-40 w-[min(940px,96vw)] pb-[max(0.2rem,env(safe-area-inset-bottom))] pointer-events-none flex flex-col gap-1">
+      <div className="bg-black/35 backdrop-blur-md border border-white/10 rounded-sm p-1.5 sm:p-2 pointer-events-auto flex flex-col gap-1.5 text-[7px] sm:text-[7.5px] text-cyan-200">
+        {/* Controls and Input Area */}
+        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
           {/* Voice button + meter */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={onVoiceAction}
-              className={`px-3 py-2 font-pixel pixel-btn cursor-pointer whitespace-nowrap ${
-                micActive ? 'text-emerald-300 border-emerald-400 bg-emerald-950/40' : 'text-slate-300'
+              className={`px-1.5 py-1 rounded-xs font-pixel pixel-btn cursor-pointer whitespace-nowrap text-[6.5px] sm:text-[7px] ${
+                micActive ? 'text-emerald-300 border-emerald-400/40 bg-emerald-950/40' : 'text-slate-300'
               }`}
             >
               {micActive ? 'MIC:ON' : 'MIC:OFF'}
             </button>
 
-            <div className="flex items-center gap-0.5 h-8 px-2 bg-slate-900 border border-slate-700 rounded">
+            <div className="flex items-center gap-0.5 h-6 px-1 bg-black/40 border border-white/10 rounded-xs">
               {barMultipliers.map((mult, i) => {
                 const activeLevel = micActive ? Math.max(0.15, Math.min(1, micLevel * mult * 1.5)) : 0.15;
                 return (
                   <span
                     key={i}
-                    style={{ height: `${Math.round(activeLevel * 18)}px` }}
-                    className={`w-1 rounded-sm ${micActive ? 'bg-emerald-400' : 'bg-slate-600'}`}
+                    style={{ height: `${Math.round(activeLevel * 12)}px` }}
+                    className={`w-0.5 rounded-xs ${micActive ? 'bg-emerald-400' : 'bg-slate-600'}`}
                   />
                 );
               })}
-              <span className="ml-1 text-[8px] font-pixel text-yellow-400">
+              <span className="ml-1 text-[6.5px] font-pixel text-amber-300">
                 {VOICE_STATE_LABELS[voiceState]}
               </span>
             </div>
@@ -91,75 +88,80 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               <button
                 type="button"
                 onClick={onInterruptAi}
-                className="px-2.5 py-2 font-pixel pixel-btn-amber text-yellow-200 cursor-pointer whitespace-nowrap"
+                className="px-1.5 py-1 rounded-xs font-pixel pixel-btn-amber text-amber-200 cursor-pointer whitespace-nowrap text-[6.5px]"
               >
-                [STOP]
+                [СТОП]
               </button>
             )}
           </div>
 
           {/* Text input */}
-          <form onSubmit={handleSubmit} className="flex-1 min-w-[200px] flex items-center gap-1.5">
+          <form onSubmit={handleSubmit} className="flex-1 min-w-[140px] flex items-center gap-1">
             <input
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Введите запрос или команду..."
-              className="flex-1 px-3 py-2 bg-slate-900 border-2 border-cyan-400/70 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-300 font-mono text-[10px]"
+              placeholder="Вопрос или команда..."
+              className="flex-1 px-2 py-1 bg-black/40 border border-white/15 focus:border-cyan-400 text-slate-100 placeholder:text-slate-500 focus:outline-none font-mono text-[8px] rounded-xs"
             />
             <button
               type="submit"
               disabled={!inputText.trim()}
-              className="px-3 py-2 font-pixel pixel-btn text-cyan-300 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+              className="px-2 py-1 rounded-xs font-pixel pixel-btn text-cyan-300 disabled:opacity-40 cursor-pointer whitespace-nowrap text-[6.5px]"
             >
-              <Send className="w-3.5 h-3.5 inline mr-1" /> SEND
+              <Send className="w-2.5 h-2.5 inline mr-0.5" /> ВВОД
             </button>
           </form>
 
-          <button
-            type="button"
-            onClick={onToggleContinuousListening}
-            className={`px-2.5 py-2 font-pixel pixel-btn cursor-pointer whitespace-nowrap ${
-              settings.continuousListening ? 'text-emerald-300 border-emerald-400' : 'text-slate-400'
-            }`}
-          >
-            <Radio className="w-3.5 h-3.5 inline mr-1" /> AUTO
-          </button>
+          {/* Quick AI & Scan Toggles */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleContinuousListening}
+              title="Автоматический захват речи"
+              className={`px-1.5 py-1 rounded-xs font-pixel pixel-btn cursor-pointer whitespace-nowrap text-[6.5px] ${
+                settings.continuousListening ? 'text-emerald-300 border-emerald-400/40' : 'text-slate-400'
+              }`}
+            >
+              <Radio className="w-2 h-2 inline mr-0.5" /> AUTO
+            </button>
 
-          <button
-            type="button"
-            onClick={onScanNow}
-            className="px-2.5 py-2 font-pixel pixel-btn text-cyan-300 cursor-pointer whitespace-nowrap"
-          >
-            <ScanEye className="w-3.5 h-3.5 inline mr-1" /> SCAN
-          </button>
+            <button
+              type="button"
+              onClick={onScanNow}
+              title="Принудительный анализ кадра"
+              className="px-1.5 py-1 rounded-xs font-pixel pixel-btn text-cyan-300 cursor-pointer whitespace-nowrap text-[6.5px]"
+            >
+              <ScanEye className="w-2 h-2 inline mr-0.5" /> SCAN
+            </button>
+          </div>
         </div>
 
-        {/* Drawer navigation */}
-        <div className="flex items-center gap-1.5 pt-2 border-t border-cyan-900/60 overflow-x-auto font-pixel text-[8px]">
+        {/* Drawer Tabs Navigation */}
+        <div className="flex items-center gap-1 pt-1 border-t border-white/8 overflow-x-auto nexus-scroll font-pixel text-[6.5px] sm:text-[7px]">
           <button
             type="button"
             onClick={() => setActiveDrawer(activeDrawer === 'objects' ? null : 'objects')}
-            className={`px-2.5 py-1.5 pixel-btn cursor-pointer whitespace-nowrap ${
-              activeDrawer === 'objects' ? 'text-yellow-300 border-yellow-400' : 'text-slate-300'
+            className={`px-1.5 py-0.5 rounded-xs pixel-btn cursor-pointer whitespace-nowrap ${
+              activeDrawer === 'objects' ? 'text-amber-300 border-amber-400/50 bg-amber-950/40' : 'text-slate-300'
             }`}
           >
-            OBJECTS ({trackedObjects.length})
+            ОБЪЕКТЫ ({trackedObjects.length})
           </button>
           <button
             type="button"
             onClick={() => setActiveDrawer(activeDrawer === 'chat' ? null : 'chat')}
-            className={`px-2.5 py-1.5 pixel-btn cursor-pointer whitespace-nowrap ${
-              activeDrawer === 'chat' ? 'text-yellow-300 border-yellow-400' : 'text-slate-300'
+            className={`px-1.5 py-0.5 rounded-xs pixel-btn cursor-pointer whitespace-nowrap ${
+              activeDrawer === 'chat' ? 'text-amber-300 border-amber-400/50 bg-amber-950/40' : 'text-slate-300'
             }`}
           >
-            CHAT ({messages.length})
+            ДИАЛОГ ({messages.length})
           </button>
           <button
             type="button"
             onClick={() => setActiveDrawer(activeDrawer === 'models3d' ? null : 'models3d')}
-            className={`px-2.5 py-1.5 pixel-btn cursor-pointer whitespace-nowrap ${
-              activeDrawer === 'models3d' ? 'text-yellow-300 border-yellow-400' : 'text-slate-300'
+            className={`px-1.5 py-0.5 rounded-xs pixel-btn cursor-pointer whitespace-nowrap ${
+              activeDrawer === 'models3d' ? 'text-amber-300 border-amber-400/50 bg-amber-950/40' : 'text-slate-300'
             }`}
           >
             3D ({objects3D.length})
@@ -167,20 +169,29 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
           <button
             type="button"
             onClick={() => setActiveDrawer(activeDrawer === 'device' ? null : 'device')}
-            className={`px-2.5 py-1.5 pixel-btn cursor-pointer whitespace-nowrap ${
-              activeDrawer === 'device' ? 'text-yellow-300 border-yellow-400' : 'text-slate-300'
+            className={`px-1.5 py-0.5 rounded-xs pixel-btn cursor-pointer whitespace-nowrap ${
+              activeDrawer === 'device' ? 'text-amber-300 border-amber-400/50 bg-amber-950/40' : 'text-slate-300'
             }`}
           >
-            DEVICES / XR
+            УСТРОЙСТВА
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveDrawer(activeDrawer === 'memory' ? null : 'memory')}
+            className={`px-1.5 py-0.5 rounded-xs pixel-btn cursor-pointer whitespace-nowrap ${
+              activeDrawer === 'memory' ? 'text-amber-300 border-amber-400/50 bg-amber-950/40' : 'text-slate-300'
+            }`}
+          >
+            ПАМЯТЬ
           </button>
           <button
             type="button"
             onClick={() => setActiveDrawer(activeDrawer === 'settings' ? null : 'settings')}
-            className={`px-2.5 py-1.5 pixel-btn cursor-pointer whitespace-nowrap ${
-              activeDrawer === 'settings' ? 'text-yellow-300 border-yellow-400' : 'text-slate-300'
+            className={`px-1.5 py-0.5 rounded-xs pixel-btn cursor-pointer whitespace-nowrap ${
+              activeDrawer === 'settings' ? 'text-amber-300 border-amber-400/50 bg-amber-950/40' : 'text-slate-300'
             }`}
           >
-            AI CORE
+            ЯДРО AI
           </button>
         </div>
       </div>

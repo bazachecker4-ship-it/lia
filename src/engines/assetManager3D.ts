@@ -43,7 +43,33 @@ export function normalizeModelGroup(root: THREE.Object3D, targetSize = 0.85): TH
   return wrapper;
 }
 
+const PRESET_CACHE = new Map<string, THREE.Group>();
+const MODEL_BUFFER_CACHE = new Map<string, THREE.Group>();
+
+export function preloadModelCache() {
+  const presets: Array<NonNullable<SpatialObject3D['proceduralPreset']>> = [
+    'electric_motor',
+    'planetary_gear',
+    'sensor_array',
+    'spatial_frame',
+  ];
+  for (const preset of presets) {
+    if (!PRESET_CACHE.has(preset)) {
+      PRESET_CACHE.set(preset, generateProceduralAssembly(preset));
+    }
+  }
+}
+
 export function buildProceduralAssembly(
+  preset: NonNullable<SpatialObject3D['proceduralPreset']>
+): THREE.Group {
+  if (!PRESET_CACHE.has(preset)) {
+    PRESET_CACHE.set(preset, generateProceduralAssembly(preset));
+  }
+  return PRESET_CACHE.get(preset)!.clone(true);
+}
+
+function generateProceduralAssembly(
   preset: NonNullable<SpatialObject3D['proceduralPreset']>
 ): THREE.Group {
   const group = new THREE.Group();
@@ -275,6 +301,11 @@ export class AssetManager3D {
     }
 
     const { format } = check;
+    const cacheKey = `${file.name}_${file.size}_${file.lastModified}`;
+    if (MODEL_BUFFER_CACHE.has(cacheKey)) {
+      return { group: MODEL_BUFFER_CACHE.get(cacheKey)!.clone(true), format };
+    }
+
     const buffer = await file.arrayBuffer();
 
     let rawObject: THREE.Object3D;
@@ -297,7 +328,8 @@ export class AssetManager3D {
     }
 
     const normalized = normalizeModelGroup(rawObject, 0.85);
-    return { group: normalized, format };
+    MODEL_BUFFER_CACHE.set(cacheKey, normalized);
+    return { group: normalized.clone(true), format };
   }
 
   registerSceneObject(id: string, obj: THREE.Object3D) {
@@ -324,3 +356,11 @@ export class AssetManager3D {
     this.loadedObjects.clear();
   }
 }
+
+// Warm up 3D assemblies into memory immediately for instant 0ms access
+try {
+  preloadModelCache();
+} catch {
+  // Ignore in SSR / headless context
+}
+

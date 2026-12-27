@@ -1,8 +1,6 @@
 export type GeminiModelId =
-  | 'gemini-4-hydrogen'
-  | 'gemini-3.5-flash-lite'
   | 'gemini-4-live'
-  | 'gemini-4-neon';
+  | 'gemini-3.5-flash-lite';
 
 export interface GeminiModelInfo {
   id: GeminiModelId;
@@ -51,6 +49,8 @@ export interface DetectedObject {
   observationCount: number;
   history: ObjectObservationEntry[];
   velocity?: { dx: number; dy: number };
+  depthEstimateMeters?: number;
+  spatialDepthZ?: number;
   isHighlighted?: boolean;
 }
 
@@ -204,10 +204,79 @@ export interface ChatMessage {
   commands?: AiHudCommand[];
 }
 
+export interface VoiceProfile {
+  id: string;
+  name: string;
+  enrolledAt: number;
+  fundamentalFreqAvg: number; // Hz (e.g. 110-240Hz)
+  spectralCentroidAvg: number; // Hz (timbre/brightness)
+  spectralEnergyAvg: number;
+  sampleCount: number;
+  isDefault: boolean;
+}
+
+export interface VoiceBiometricsState {
+  currentPitchHz: number;
+  matchPercentage: number;
+  verifiedSpeaker: string | null;
+  isIdentified: boolean;
+  isEnrolling: boolean;
+  enrollmentProgress: number; // 0..100%
+  profiles: VoiceProfile[];
+}
+
+export type YoloModelType = 'yolo-v8-fast' | 'yolo-v8-nano' | 'yolo-hybrid';
+
+export interface YoloDetectedObject {
+  id: string;
+  label: string;
+  category: string;
+  confidence: number;
+  bbox: NormalizedBBox;
+  color: string;
+  source: 'yolo';
+}
+
+export interface YoloState {
+  enabled: boolean;
+  model: YoloModelType;
+  fps: number;
+  confidenceThreshold: number;
+  lastInferenceMs: number;
+  detectedCount: number;
+  objects: YoloDetectedObject[];
+}
+
+export type MemoryCategory = 'fact' | 'user_pref' | 'visual_target' | 'instruction';
+
+export interface MemoryEntry {
+  id: string;
+  category: MemoryCategory;
+  key: string;
+  value: string;
+  confidence: number;
+  timestamp: number;
+  source: 'user_speech' | 'manual' | 'ai_inference';
+}
+
+export interface MemoryState {
+  userName: string;
+  userRole: string;
+  entries: MemoryEntry[];
+  autoLearnEnabled: boolean;
+}
+
+export interface ParallelThreadMetrics {
+  liveWs: { status: 'connected' | 'connecting' | 'disconnected' | 'error'; fps: number; latencyMs: number };
+  yolo: { active: boolean; fps: number; latencyMs: number };
+  voiceBiometrics: { active: boolean; currentPitch: number; matchPercent: number; speaker: string | null };
+  spatialXr: { active: boolean; fps: number };
+}
+
 export interface NexusSettings {
   selectedModel: GeminiModelId;
   analysisIntervalMs: number;
-  analysisResolution: 384 | 512 | 768;
+  analysisResolution: 256 | 384 | 512 | 768;
   cameraResolution: '720p' | '1080p' | '480p';
   cameraFps: 15 | 30 | 60;
   micSensitivity: number; // 0.5..3.0
@@ -219,4 +288,13 @@ export interface NexusSettings {
   proactiveVision: boolean;
   voiceName: string;
   autoSpeakFallback: boolean;
+  // Extended multi-thread, memory, YOLO, and biometrics parameters
+  yoloEnabled: boolean;
+  yoloModel: YoloModelType;
+  yoloConfidence: number;
+  voiceBiometricsEnabled: boolean;
+  autoLearnMemory: boolean;
+  userName: string;
+  headphonesMode: boolean;
+  autoAdaptQuality: boolean;
 }

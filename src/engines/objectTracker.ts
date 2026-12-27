@@ -22,10 +22,16 @@ function centerDistance(a: NormalizedBBox, b: NormalizedBBox): number {
   return Math.hypot(ax - bx, ay - by);
 }
 
+function computeEstimatedDepth(bbox: NormalizedBBox): number {
+  const area = Math.max(0.002, bbox.width * bbox.height);
+  const depth = 0.52 / Math.sqrt(area);
+  return Math.round(Math.max(0.35, Math.min(6.5, depth)) * 10) / 10;
+}
+
 export class ObjectTrackingEngine {
   private tracked = new Map<string, DetectedObject>();
   private nextId = 1;
-  private readonly staleMs = 6000; // Faster cleanup for dynamic objects
+  private readonly staleMs = 3500; // Fast cleanup to avoid ghost objects and reduce memory
 
   update(incoming: DetectedObject[], now = Date.now()): {
     activeObjects: DetectedObject[];
@@ -65,16 +71,18 @@ export class ObjectTrackingEngine {
         const dx = prevDx * 0.35 + rawDx * 0.65;
         const dy = prevDy * 0.35 + rawDy * 0.65;
 
-        // Predictive velocity extrapolation for zero lag during high-speed movement
-        const predictedBbox: NormalizedBBox = {
-          x: Math.max(0, Math.min(1 - det.bbox.width, det.bbox.x + dx * 0.08)),
-          y: Math.max(0, Math.min(1 - det.bbox.height, det.bbox.y + dy * 0.08)),
-          width: det.bbox.width,
-          height: det.bbox.height,
+        // Smooth bounding box tracking without velocity overshoot
+        const smoothAlpha = Math.hypot(det.center.x - bestMatch.center.x, det.center.y - bestMatch.center.y) > 0.12 ? 0.78 : 0.52;
+        const smoothedBbox: NormalizedBBox = {
+          x: Math.max(0, Math.min(1 - det.bbox.width, bestMatch.bbox.x + (det.bbox.x - bestMatch.bbox.x) * smoothAlpha)),
+          y: Math.max(0, Math.min(1 - det.bbox.height, bestMatch.bbox.y + (det.bbox.y - bestMatch.bbox.y) * smoothAlpha)),
+          width: bestMatch.bbox.width + (det.bbox.width - bestMatch.bbox.width) * smoothAlpha,
+          height: bestMatch.bbox.height + (det.bbox.height - bestMatch.bbox.height) * smoothAlpha,
         };
 
+        const depthMeters = computeEstimatedDepth(smoothedBbox);
         const updatedHistory = [
-          ...bestMatch.history.slice(-7),
+          ...bestMatch.history.slice(-2),
           {
             timestamp: now,
             note: det.description,
@@ -87,11 +95,13 @@ export class ObjectTrackingEngine {
           label: det.label,
           category: det.category,
           confidence: det.confidence,
-          bbox: predictedBbox,
+          bbox: smoothedBbox,
           center: {
-            x: predictedBbox.x + predictedBbox.width / 2,
-            y: predictedBbox.y + predictedBbox.height / 2,
+            x: smoothedBbox.x + smoothedBbox.width / 2,
+            y: smoothedBbox.y + smoothedBbox.height / 2,
           },
+          depthEstimateMeters: depthMeters,
+          spatialDepthZ: depthMeters,
           description: det.description,
           ocrText: det.ocrText ?? bestMatch.ocrText,
           suggested3dModel: det.suggested3dModel ?? bestMatch.suggested3dModel,
@@ -103,9 +113,12 @@ export class ObjectTrackingEngine {
         this.tracked.set(bestMatch.id, updated);
       } else {
         const assignedId = `obj_${this.nextId++}`;
+        const depthMeters = computeEstimatedDepth(det.bbox);
         const created: DetectedObject = {
           ...det,
           id: assignedId,
+          depthEstimateMeters: depthMeters,
+          spatialDepthZ: depthMeters,
           firstSeenAt: now,
           lastSeenAt: now,
           observationCount: 1,
@@ -123,6 +136,17 @@ export class ObjectTrackingEngine {
       if (now - obj.lastSeenAt > this.staleMs) {
         disappearedLabels.push(obj.label);
         this.tracked.delete(id);
+      }
+    }
+
+    // Hard memory cap: keep at most 12 most recently seen objects to prevent memory bloat
+    if (this.tracked.size > 12) {
+      const sortedBySeen = Array.from(this.tracked.entries()).sort(
+        (a, b) => a[1].lastSeenAt - b[1].lastSeenAt
+      );
+      while (this.tracked.size > 12 && sortedBySeen.length > 0) {
+        const oldest = sortedBySeen.shift();
+        if (oldest) this.tracked.delete(oldest[0]);
       }
     }
 

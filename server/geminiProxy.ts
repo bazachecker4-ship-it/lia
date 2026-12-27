@@ -24,6 +24,7 @@ import {
   validateAiCommands,
   validateSingleCommand,
 } from './commandValidator.ts';
+import { sessionStore } from './sessionStore.ts';
 
 function getApiKey(): string {
   return process.env.GEMINI_API_KEY || '';
@@ -63,33 +64,9 @@ function getClients() {
 
 export const MODEL_CATALOG: GeminiModelInfo[] = [
   {
-    id: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen (Мультимодальный)',
-    description: 'Основная мультимодальная модель для зрения, рассуждений, OCR и пространственных команд.',
-    capabilities: {
-      vision: true,
-      liveAudioVideo: false,
-      reasoning: true,
-      structuredCommands: true,
-    },
-    latencyProfile: 'balanced',
-  },
-  {
-    id: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash Lite (Ультрабыстрый)',
-    description: 'Минимальная задержка для потокового обнаружения объектов и трекинга сцены.',
-    capabilities: {
-      vision: true,
-      liveAudioVideo: false,
-      reasoning: false,
-      structuredCommands: true,
-    },
-    latencyProfile: 'ultra-low',
-  },
-  {
     id: 'gemini-4-live',
     label: 'Gemini 4 Live (Голос + Видео)',
-    description: 'Нативный двусторонний голосовой и видеопоток в реальном времени через Live API.',
+    description: 'Нативный двусторонний голосовой и видеопоток в реальном времени с минимальной задержкой через Live API.',
     capabilities: {
       vision: true,
       liveAudioVideo: true,
@@ -99,17 +76,16 @@ export const MODEL_CATALOG: GeminiModelInfo[] = [
     latencyProfile: 'ultra-low',
   },
   {
-    id: 'gemini-4-neon',
-    label: 'Gemini 4 Neon (Глубокий анализ)',
-    description: 'Расширенный пространственный и технический анализ (требует платный ключ API).',
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash Lite (Ультрабыстрый Lite)',
+    description: 'Ультрабыстрая модель с минимальной задержкой для потокового HUD-анализа сцены, OCR и распознавания объектов.',
     capabilities: {
       vision: true,
       liveAudioVideo: false,
-      reasoning: true,
+      reasoning: false,
       structuredCommands: true,
     },
-    latencyProfile: 'deep',
-    requiresPaidKey: true,
+    latencyProfile: 'ultra-low',
   },
 ];
 
@@ -239,8 +215,7 @@ export async function analyzeFrame(input: AnalyzeFrameInput): Promise<VisionAnal
   const { ai } = getClients();
   const startedAt = Date.now();
 
-  const visionModel: GeminiModelId =
-    input.model && input.model !== 'gemini-4-live' ? input.model : 'gemini-4-hydrogen';
+  const visionModel: GeminiModelId = 'gemini-3.5-flash-lite';
 
   const systemInstruction = `Ты — ядро компьютерного зрения системы NEXUS AI VISION.
 Анализируй кадр с камеры реального времени максимально точно и честно.
@@ -249,13 +224,15 @@ export async function analyzeFrame(input: AnalyzeFrameInput): Promise<VisionAnal
 2. Координаты bbox (x, y, width, height) нормализованы в диапазоне от 0.0 до 1.0 относительно верхнего левого угла кадра.
 3. Распознавай видимый текст (OCR), действия/жесты человека (если видны), тип окружения и объекты.
 4. Если виден технический предмет (двигатель, механизм, плата, инструмент, конструкция), можешь указать suggested3dModel: 'electric_motor' | 'planetary_gear' | 'sensor_array' | 'spatial_frame' или предложить команду highlight_object.
-5. Отвечай строго на русском языке (кроме оригинального OCR-текста).`;
+5. Отвечай строго на русском языке (кроме оригинального OCR-текста).
+6. Выдавай только чётко различимые объекты с высокой уверенностью (confidence >= 0.70).`;
 
   const contextLines = [
     input.trackedObjectsSummary ? `Ранее отслеживаемые объекты: ${input.trackedObjectsSummary}` : '',
     input.spatialSummary ? `Пространственные координаты: ${input.spatialSummary}` : '',
     input.loadedModelsSummary ? `Загруженные 3D-модели пользователя: ${input.loadedModelsSummary}` : '',
     input.recentChatSummary ? `Контекст диалога: ${input.recentChatSummary}` : '',
+    sessionStore.getMemoryPromptContext(),
   ]
     .filter(Boolean)
     .join('\n');
@@ -342,9 +319,7 @@ export async function analyzeFrame(input: AnalyzeFrameInput): Promise<VisionAnal
     },
   };
 
-  if (visionModel === 'gemini-4-hydrogen' || visionModel === 'gemini-4-neon') {
-    config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
-  }
+
 
   const response: GenerateContentResponse = await ai.models.generateContent({
     model: visionModel,
@@ -421,8 +396,7 @@ export async function chatWithContext(input: ChatContextInput): Promise<{
     throw new Error('GEMINI_API_KEY is not configured');
   }
   const { ai } = getClients();
-  const chatModel: GeminiModelId =
-    input.model && input.model !== 'gemini-4-live' ? input.model : 'gemini-4-hydrogen';
+  const chatModel: GeminiModelId = 'gemini-3.5-flash-lite';
 
   let userTranscript: string | undefined;
   let userText = (input.message || '').trim();
@@ -496,9 +470,7 @@ export async function chatWithContext(input: ChatContextInput): Promise<{
     systemInstruction,
     tools: [{ functionDeclarations: HUD_TOOL_DECLARATIONS }],
   };
-  if (chatModel === 'gemini-4-hydrogen' || chatModel === 'gemini-4-neon') {
-    config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
-  }
+
 
   const response = await ai.models.generateContent({
     model: chatModel,
@@ -642,17 +614,25 @@ export function attachLiveWebSocketServer(httpServer: HttpServer) {
 
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const voiceName = url.searchParams.get('voice') || 'Zephyr';
-    const proactive = url.searchParams.get('proactive') !== 'false';
+    let headphonesMode = url.searchParams.get('headphones') === 'true';
 
     const { liveAi } = getClients();
     let liveSession: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
     let isClosed = false;
+    let isModelSpeaking = false;
+    let modelSpeechCooldownUntil = 0;
+    let lastAudioReceivedTime = 0;
 
-    const systemInstruction = `Ты — голосовой и визуальный пространственный AI-ассистент NEXUS AI VISION.
-Ты видишь видеопоток с камеры пользователя в реальном времени и слышишь его голос.
-Отвечай естественно, живо и кратко на русском языке. Задавай уточняющие вопросы, если нужно.
-Если пользователь спрашивает об объекте в кадре или просит показать схему/модель, вызывай dispatch_hud_command.
-Никогда не придумывай детали, которых не видно на камере.`;
+    const memoryContext = sessionStore.getMemoryPromptContext();
+    const currentSettings = sessionStore.getSettings();
+    const systemInstruction = `Ты — ультрабыстрый голосовой AI-ассистент NEXUS.
+Имя оператора: "${currentSettings.userName || 'Оператор'}".
+${memoryContext ? `\n${memoryContext}\n` : ''}
+ПРАВИЛА:
+1. Отвечай максимально коротко, емко и по существу (1-2 предложения максимум).
+2. Никакой воды, долгих вступлений и вежливых штампов — сразу к сути.
+3. Говори естественным разговорным языком.
+4. Дослушивай до конца, не перебивай.`;
 
     try {
       const config: Record<string, unknown> = {
@@ -667,10 +647,6 @@ export function attachLiveWebSocketServer(httpServer: HttpServer) {
         tools: [{ functionDeclarations: HUD_TOOL_DECLARATIONS }],
         systemInstruction,
       };
-
-      if (proactive) {
-        config.proactivity = { proactiveAudio: true, proactiveVideo: true };
-      }
 
       liveSession = await liveAi.live.connect({
         model: 'gemini-4-live',
@@ -703,6 +679,7 @@ export function attachLiveWebSocketServer(httpServer: HttpServer) {
             }
             for (const part of content?.modelTurn?.parts ?? []) {
               if (part.inlineData?.data) {
+                isModelSpeaking = true;
                 clientWs.send(
                   JSON.stringify({
                     type: 'audio',
@@ -712,9 +689,13 @@ export function attachLiveWebSocketServer(httpServer: HttpServer) {
               }
             }
             if (content?.interrupted) {
+              isModelSpeaking = false;
+              modelSpeechCooldownUntil = 0;
               clientWs.send(JSON.stringify({ type: 'interrupted' }));
             }
             if (content?.turnComplete) {
+              isModelSpeaking = false;
+              modelSpeechCooldownUntil = Date.now() + 450;
               clientWs.send(JSON.stringify({ type: 'turn_complete' }));
             }
 
@@ -781,13 +762,24 @@ export function attachLiveWebSocketServer(httpServer: HttpServer) {
           data?: string;
           text?: string;
           systemInstruction?: string;
+          headphonesMode?: boolean;
         };
 
-        if (payload.type === 'audio' && payload.data) {
+        if (payload.type === 'config' && typeof payload.headphonesMode === 'boolean') {
+          headphonesMode = payload.headphonesMode;
+        } else if (payload.type === 'audio' && payload.data) {
+          if (!headphonesMode && (isModelSpeaking || Date.now() < modelSpeechCooldownUntil)) {
+            return;
+          }
+          lastAudioReceivedTime = Date.now();
           liveSession.sendRealtimeInput({
             audio: { data: payload.data, mimeType: 'audio/pcm;rate=16000' },
           });
         } else if (payload.type === 'video' && payload.data) {
+          // Never allow video stream to congest socket or break ongoing speech
+          if (isModelSpeaking || (Date.now() - lastAudioReceivedTime < 500)) {
+            return;
+          }
           liveSession.sendRealtimeInput({
             video: { data: payload.data, mimeType: 'image/jpeg' },
           });

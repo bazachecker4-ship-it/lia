@@ -38,7 +38,12 @@ export class SpatialEngine {
 
   private frameId = 0;
   private disposed = false;
+  private isBackground = false;
   private clock = new THREE.Clock();
+
+  setBackgroundThrottled(throttled: boolean) {
+    this.isBackground = throttled;
+  }
 
   private selectedId: string | null = null;
   private draggingId: string | null = null;
@@ -337,14 +342,16 @@ export class SpatialEngine {
 
       const tick = () => {
         if (this.disposed) return;
-        this.stepFrame(this.clock.getDelta());
-        renderer.render(this.scene, this.camera);
+        if (!this.isBackground) {
+          this.stepFrame(this.clock.getDelta());
+          renderer.render(this.scene, this.camera);
+        }
         afterDraw(tick);
       };
       this.frameId = requestAnimationFrame(tick);
     } else {
       renderer.setAnimationLoop((_time, xrFrame?: XRFrame) => {
-        if (this.disposed) return;
+        if (this.disposed || this.isBackground) return;
         const delta = this.clock.getDelta();
         this.stepFrame(delta, xrFrame);
         renderer.render(this.scene, this.camera);

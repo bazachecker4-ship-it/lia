@@ -1,23 +1,32 @@
 import React, { useRef } from 'react';
 import {
   Box,
+  Brain,
   Camera,
   CheckCircle2,
+  Cpu,
   Eye,
   EyeOff,
+  Fingerprint,
   Glasses,
   Layers,
+  Plus,
   RefreshCw,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { useNexusStore } from '../store/useNexusStore';
+import { memoryEngine } from '../engines/memoryEngine';
+import { voiceBiometricsEngine } from '../engines/voiceBiometricsEngine';
 import type {
   DetectedObject,
   GeminiModelId,
+  MemoryCategory,
   NexusSettings,
   SpatialObject3D,
+  YoloModelType,
 } from '../types/nexus';
 
 interface WorkspaceDrawerProps {
@@ -83,7 +92,17 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
     modelsCatalog,
     apiKeyConfigured,
     hudCollapsed,
+    yoloState,
+    voiceBiometrics,
+    memoryState,
+    parallelMetrics,
+    adaptiveQuality,
   } = useNexusStore();
+
+  const [memKey, setMemKey] = React.useState('');
+  const [memVal, setMemVal] = React.useState('');
+  const [memCat, setMemCat] = React.useState<MemoryCategory>('fact');
+  const [editingName, setEditingName] = React.useState('');
 
   if (!activeDrawer || hudCollapsed) return null;
 
@@ -97,49 +116,50 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
   };
 
   return (
-    <aside className="fixed bottom-36 left-1/2 -translate-x-1/2 z-40 w-[min(980px,95vw)] max-h-[54vh] bg-slate-950/92 border border-slate-700/75 rounded-xl flex flex-col overflow-hidden">
+    <aside className="fixed bottom-14 sm:bottom-20 left-1/2 -translate-x-1/2 z-40 w-[min(940px,96vw)] max-h-[62vh] sm:max-h-[54vh] bg-black/45 backdrop-blur-xl border border-white/10 rounded-sm shadow-2xl flex flex-col overflow-hidden text-[7px] sm:text-[8px]">
       {/* Drawer Header */}
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800 shrink-0">
-        <h2 className="font-display text-sm font-semibold text-slate-100">
-          {activeDrawer === 'objects' && 'Распознанные объекты и анализ сцены'}
-          {activeDrawer === 'chat' && 'Контекстный журнал диалога'}
-          {activeDrawer === 'models3d' && 'Пространственные 3D-объекты и WebXR'}
-          {activeDrawer === 'device' && 'Камеры, микрофоны и диагностика PICO / WebXR'}
-          {activeDrawer === 'settings' && 'Конфигурация AI-ядра Google Gemini'}
+      <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/10 shrink-0">
+        <h2 className="font-pixel text-[8px] sm:text-[9px] text-yellow-300 truncate mr-2">
+          {activeDrawer === 'objects' && 'РАСПОЗНАННЫЕ ОБЪЕКТЫ И СЦЕНА'}
+          {activeDrawer === 'chat' && 'КОНТЕКСТНЫЙ ЧАТ NEXUS'}
+          {activeDrawer === 'models3d' && '3D-МОДЕЛИ И WEBXR'}
+          {activeDrawer === 'device' && 'КАМЕРЫ, МИКРОФОНЫ И XR'}
+          {activeDrawer === 'settings' && 'AI-ЯДРО GOOGLE GEMINI'}
+          {activeDrawer === 'memory' && 'ДОЛГОВРЕМЕННАЯ ПАМЯТЬ И ГОЛОСОВАЯ БИОМЕТРИЯ'}
         </h2>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {activeDrawer === 'objects' && (
             <button
               type="button"
               onClick={onClearHud}
-              className="px-2.5 py-1 text-xs text-slate-300 bg-slate-900 border border-slate-700 rounded hover:border-slate-500 cursor-pointer"
+              className="px-2 py-1 text-[7px] font-pixel pixel-btn text-cyan-200 cursor-pointer"
             >
-              Очистить метки HUD
+              СБРОС МЕТОК
             </button>
           )}
           {activeDrawer === 'chat' && messages.length > 0 && (
             <button
               type="button"
               onClick={clearMessages}
-              className="flex items-center gap-1 px-2.5 py-1 text-xs text-rose-300 bg-slate-900 border border-slate-700 rounded hover:border-rose-500/60 cursor-pointer"
+              className="flex items-center gap-1 px-2 py-1 text-[7px] font-pixel pixel-btn-amber text-amber-200 cursor-pointer"
             >
-              <Trash2 className="w-3 h-3" />
-              <span>Очистить историю</span>
+              <Trash2 className="w-2.5 h-2.5" />
+              <span>ОЧИСТИТЬ</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setActiveDrawer(null)}
-            className="p-1 text-slate-400 hover:text-white cursor-pointer"
+            className="p-1 pixel-btn text-slate-300 hover:text-white cursor-pointer"
             aria-label="Закрыть панель"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3 h-3" />
           </button>
         </div>
       </div>
 
       {/* Drawer Content */}
-      <div className="p-4 overflow-y-auto nexus-scroll text-xs space-y-4">
+      <div className="p-3 overflow-y-auto nexus-scroll text-[8px] sm:text-[8.5px] space-y-3">
         {/* TAB 1: OBJECTS & VISION */}
         {activeDrawer === 'objects' && (
           <div className="space-y-4">
@@ -768,6 +788,38 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                 />
               </label>
 
+              <label className="flex items-center justify-between gap-3 p-2 bg-slate-950/70 border border-slate-800 rounded cursor-pointer">
+                <span>
+                  <span className="block text-slate-100 font-medium">Режим наушников</span>
+                  <span className="text-[11px] text-slate-400">Разрешить перебивать AI голосом (без динамиков)</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.headphonesMode}
+                  onChange={(e) => onUpdateSettings({ headphonesMode: e.target.checked })}
+                  className="accent-cyan-400"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 p-2 bg-slate-950/70 border border-slate-800 rounded cursor-pointer">
+                <span>
+                  <span className="block text-slate-100 font-medium">Авто-адаптация под сеть</span>
+                  <span className="text-[11px] text-slate-400">
+                    {settings.autoAdaptQuality
+                      ? adaptiveQuality.degraded
+                        ? `Снижено для скорости: ${adaptiveQuality.resolution} px / ${(adaptiveQuality.intervalMs / 1000).toFixed(1)} с`
+                        : `Оптимально: ${adaptiveQuality.resolution} px / ${(adaptiveQuality.intervalMs / 1000).toFixed(1)} с`
+                      : 'Отключено — фиксированные параметры'}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoAdaptQuality}
+                  onChange={(e) => onUpdateSettings({ autoAdaptQuality: e.target.checked })}
+                  className="accent-cyan-400"
+                />
+              </label>
+
               <div className="grid grid-cols-2 gap-3">
                 <label className="block space-y-1">
                   <span className="text-slate-400">Интервал Vision-анализа</span>
@@ -794,7 +846,8 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                     }
                     className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
                   >
-                    <option value={384}>384 px (быстро)</option>
+                    <option value={256}>256 px (ультрабыстро)</option>
+                    <option value={384}>384 px (быстро, по умолчанию)</option>
                     <option value={512}>512 px (баланс)</option>
                     <option value={768}>768 px (OCR/детали)</option>
                   </select>
@@ -830,6 +883,284 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                     className="w-full accent-cyan-400"
                   />
                 </label>
+              </div>
+            </div>
+
+            {/* YOLO High-Speed Parallel Vision Model Card */}
+            <div className="md:col-span-2 space-y-3 p-3 bg-slate-900/80 border border-cyan-500/30 rounded-lg">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-cyan-200 flex items-center gap-1.5">
+                  <Cpu className="w-4 h-4 text-cyan-400" />
+                  <span>Локальная нейросеть COCO-SSD (синхронизирована с кадром)</span>
+                </span>
+                <span className="text-[11px] font-mono text-emerald-300">
+                  {yoloState.enabled ? `АКТИВЕН (${yoloState.fps} FPS, ${yoloState.lastInferenceMs}ms)` : 'ОТКЛЮЧЕН'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="flex items-center justify-between p-2.5 bg-slate-950/70 border border-slate-800 rounded-lg cursor-pointer">
+                  <span>
+                    <span className="block text-slate-100 font-medium">Локальный детектор</span>
+                    <span className="text-[10px] text-slate-400">COCO-SSD в браузере</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.yoloEnabled}
+                    onChange={(e) => onUpdateSettings({ yoloEnabled: e.target.checked })}
+                    className="accent-cyan-400"
+                  />
+                </label>
+
+                <label className="block space-y-1 p-2 bg-slate-950/70 border border-slate-800 rounded-lg">
+                  <span className="text-slate-400 text-[11px]">Профиль модели</span>
+                  <select
+                    value={settings.yoloModel}
+                    onChange={(e) => onUpdateSettings({ yoloModel: e.target.value as YoloModelType })}
+                    className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-100 text-[11px]"
+                  >
+                    <option value="yolo-v8-fast">Lite MobileNet v2 (быстрый)</option>
+                    <option value="yolo-v8-nano">MobileNet v2 (точнее)</option>
+                    <option value="yolo-hybrid">Гибрид + Gemini Flash Lite</option>
+                  </select>
+                </label>
+
+                <label className="block space-y-1 p-2 bg-slate-950/70 border border-slate-800 rounded-lg">
+                  <span className="text-slate-400 text-[11px] flex justify-between">
+                    <span>Порог уверенности YOLO</span>
+                    <span className="font-mono-tabular">{Math.round(settings.yoloConfidence * 100)}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min="0.2"
+                    max="0.85"
+                    step="0.05"
+                    value={settings.yoloConfidence}
+                    onChange={(e) => onUpdateSettings({ yoloConfidence: Number(e.target.value) })}
+                    className="w-full accent-cyan-400 mt-1"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Memory & Voice Biometrics Drawer */}
+        {activeDrawer === 'memory' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Left: User Profile & Voice Biometrics */}
+            <div className="space-y-3 p-3 bg-slate-900/80 border border-slate-800 rounded-lg">
+              <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+                <span className="font-medium text-cyan-200 flex items-center gap-1.5 text-[9px] sm:text-[10px]">
+                  <Fingerprint className="w-4 h-4 text-cyan-400" />
+                  <span>Голосовая биометрия и профиль оператора</span>
+                </span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                    voiceBiometrics.isIdentified
+                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/30'
+                      : 'bg-amber-950 text-amber-300 border border-amber-500/30'
+                  }`}
+                >
+                  {voiceBiometrics.isIdentified
+                    ? `ВЕРИФИЦИРОВАН (${voiceBiometrics.matchPercentage}%)`
+                    : voiceBiometrics.currentPitchHz > 0
+                      ? `F0: ${voiceBiometrics.currentPitchHz} Гц`
+                      : 'ОЖИДАНИЕ ГОЛОСА'}
+                </span>
+              </div>
+
+              {/* Operator Name Edit */}
+              <div className="p-2.5 bg-slate-950/70 border border-slate-800 rounded-lg space-y-1.5">
+                <span className="text-slate-400 text-[10px] block">Имя авторизованного оператора:</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    defaultValue={memoryState.userName}
+                    placeholder="Ваше имя..."
+                    onChange={(e) => setEditingName(e.target.value)}
+                    className="flex-1 px-2.5 py-1 bg-slate-900 border border-slate-700 rounded text-slate-100 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editingName.trim()) {
+                        memoryEngine.setUserName(editingName.trim());
+                        onUpdateSettings({ userName: editingName.trim() });
+                      }
+                    }}
+                    className="px-2.5 py-1 text-[10px] font-pixel pixel-btn text-cyan-300 cursor-pointer"
+                  >
+                    СОХРАНИТЬ
+                  </button>
+                </div>
+              </div>
+
+              {/* Voice Calibration Box */}
+              <div className="p-2.5 bg-slate-950/70 border border-slate-800 rounded-lg space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-200 font-medium text-[11px]">Эталон тембра и частоты F0</span>
+                  <span className="text-[10px] font-mono text-cyan-300">
+                    {voiceBiometrics.profiles.length > 0
+                      ? `Эталон: ${voiceBiometrics.profiles[0].fundamentalFreqAvg} Гц`
+                      : 'Не обучен'}
+                  </span>
+                </div>
+
+                {voiceBiometrics.isEnrolling ? (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px] text-amber-300">
+                      <span>Говорите в микрофон обычным голосом...</span>
+                      <span>{voiceBiometrics.enrollmentProgress}%</span>
+                    </div>
+                    <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                      <div
+                        className="bg-cyan-400 h-full transition-all duration-150"
+                        style={{ width: `${voiceBiometrics.enrollmentProgress}%` }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => voiceBiometricsEngine.cancelEnrollment()}
+                      className="mt-1 text-[10px] text-rose-400 hover:underline cursor-pointer"
+                    >
+                      Отмена
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => voiceBiometricsEngine.startEnrollment(memoryState.userName)}
+                    className="w-full py-1.5 px-2 font-pixel text-[9px] pixel-btn text-cyan-300 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Fingerprint className="w-3.5 h-3.5" />
+                    <span>{voiceBiometrics.profiles.length > 0 ? 'ПЕРЕОБУЧИТЬ ГОЛОС' : 'ОБУЧИТЬ ЭТАЛОН ГОЛОСА'}</span>
+                  </button>
+                )}
+
+                {/* Profiles List */}
+                {voiceBiometrics.profiles.length > 0 && (
+                  <div className="pt-1 space-y-1">
+                    <span className="text-slate-400 text-[10px]">Сохраненные профили:</span>
+                    {voiceBiometrics.profiles.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between p-1.5 bg-slate-900 border border-slate-800 rounded text-[10px]"
+                      >
+                        <div className="flex items-center gap-1 text-slate-200">
+                          <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                          <span>{p.name}</span>
+                          <span className="text-slate-400 font-mono">({p.fundamentalFreqAvg} Гц)</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => voiceBiometricsEngine.deleteProfile(p.id)}
+                          className="text-rose-400 hover:text-rose-300 p-0.5 cursor-pointer"
+                          title="Удалить профиль"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right: Long-Term Memory Entries */}
+            <div className="space-y-3 p-3 bg-slate-900/80 border border-slate-800 rounded-lg flex flex-col">
+              <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+                <span className="font-medium text-amber-200 flex items-center gap-1.5 text-[9px] sm:text-[10px]">
+                  <Brain className="w-4 h-4 text-amber-400" />
+                  <span>Долговременная память ассистента ({memoryState.entries.length})</span>
+                </span>
+                {memoryState.entries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => memoryEngine.clearAll()}
+                    className="text-rose-400 hover:text-rose-300 text-[10px] font-pixel flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" /> СБРОС
+                  </button>
+                )}
+              </div>
+
+              {/* Add Memory Fact */}
+              <div className="p-2 bg-slate-950/70 border border-slate-800 rounded-lg space-y-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
+                  <select
+                    value={memCat}
+                    onChange={(e) => setMemCat(e.target.value as MemoryCategory)}
+                    className="col-span-1 px-1.5 py-1 bg-slate-900 border border-slate-700 rounded text-slate-100 text-[10px]"
+                  >
+                    <option value="fact">Факт</option>
+                    <option value="user_pref">Настройка</option>
+                    <option value="visual_target">Объект</option>
+                    <option value="instruction">Инструкция</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={memKey}
+                    onChange={(e) => setMemKey(e.target.value)}
+                    placeholder="Ключ (напр. Пароль стенда)..."
+                    className="col-span-2 px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-100 text-[10px]"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={memVal}
+                    onChange={(e) => setMemVal(e.target.value)}
+                    placeholder="Значение или описание..."
+                    className="flex-1 px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-100 text-[10px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (memKey.trim() && memVal.trim()) {
+                        memoryEngine.addEntry(memCat, memKey, memVal, 'manual');
+                        setMemKey('');
+                        setMemVal('');
+                      }
+                    }}
+                    disabled={!memKey.trim() || !memVal.trim()}
+                    className="px-2 py-1 text-[9px] font-pixel pixel-btn text-cyan-300 disabled:opacity-40 cursor-pointer flex items-center gap-1 shrink-0"
+                  >
+                    <Plus className="w-3 h-3" /> ДОБАВИТЬ
+                  </button>
+                </div>
+              </div>
+
+              {/* Memory Items List */}
+              <div className="flex-1 max-h-48 overflow-y-auto nexus-scroll space-y-1 pr-1">
+                {memoryState.entries.length === 0 ? (
+                  <p className="text-slate-400 text-center py-4 text-[10px]">
+                    Память пуста. Скажите "Запомни: ..." в микрофон или добавьте запись вручную.
+                  </p>
+                ) : (
+                  memoryState.entries.map((m) => (
+                    <div
+                      key={m.id}
+                      className="p-1.5 bg-slate-950/80 border border-slate-800 rounded flex items-start justify-between gap-2 text-[10px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-pixel text-[8px] text-amber-300">[{m.category.toUpperCase()}]</span>
+                          <span className="font-medium text-slate-100 truncate">{m.key}</span>
+                        </div>
+                        <p className="text-slate-300 text-[9.5px] mt-0.5 whitespace-pre-wrap">{m.value}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => memoryEngine.deleteEntry(m.id)}
+                        className="text-slate-500 hover:text-rose-400 p-0.5 cursor-pointer shrink-0"
+                        title="Удалить"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           </div>
