@@ -20,6 +20,7 @@ import {
 import { useNexusStore } from '../store/useNexusStore';
 import { memoryEngine } from '../engines/memoryEngine';
 import { voiceBiometricsEngine } from '../engines/voiceBiometricsEngine';
+import { yoloEngine } from '../engines/yoloEngine';
 import type {
   DetectedObject,
   GeminiModelId,
@@ -106,9 +107,13 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
   const [coreToken, setCoreToken] = React.useState('');
   const [coreConnected, setCoreConnected] = React.useState(memoryEngine.isDurableConnected());
   const [coreError, setCoreError] = React.useState('');
+  const [geminiKeysInput, setGeminiKeysInput] = React.useState('');
+  const [geminiKeyStatus, setGeminiKeyStatus] = React.useState('');
+  const [modelLoad, setModelLoad] = React.useState({ progress: 0, label: 'Локальная модель ожидает запуска' });
 
   React.useEffect(() => {
     memoryEngine.syncWithServer().then(() => setCoreConnected(memoryEngine.isDurableConnected()));
+    return yoloEngine.subscribePreload((progress, label) => setModelLoad({ progress, label }));
   }, []);
 
   if (!activeDrawer || hudCollapsed) return null;
@@ -123,7 +128,7 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
   };
 
   return (
-    <aside className="fixed bottom-14 sm:bottom-20 left-1/2 -translate-x-1/2 z-40 w-[min(940px,96vw)] max-h-[62vh] sm:max-h-[54vh] bg-black/45 backdrop-blur-xl border border-white/10 rounded-sm shadow-2xl flex flex-col overflow-hidden text-[7px] sm:text-[8px]">
+    <aside className="fixed inset-x-2 bottom-[calc(4rem+env(safe-area-inset-bottom))] sm:bottom-20 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40 w-auto sm:w-[min(940px,96vw)] max-h-[min(72dvh,720px)] sm:max-h-[54vh] bg-black/85 sm:bg-black/45 backdrop-blur-xl border border-white/10 rounded-sm shadow-2xl flex flex-col overflow-hidden text-[11px] sm:text-[8px]">
       {/* Drawer Header */}
       <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/10 shrink-0">
         <h2 className="font-pixel text-[8px] sm:text-[9px] text-yellow-300 truncate mr-2">
@@ -166,7 +171,7 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
       </div>
 
       {/* Drawer Content */}
-      <div className="p-3 overflow-y-auto nexus-scroll text-[8px] sm:text-[8.5px] space-y-3">
+      <div className="p-3 overflow-y-auto nexus-scroll text-[12px] sm:text-[8.5px] space-y-3">
         {/* TAB 1: OBJECTS & VISION */}
         {activeDrawer === 'objects' && (
           <div className="space-y-4">
@@ -721,6 +726,38 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
         {/* TAB 5: AI ENGINE CONFIGURATION */}
         {activeDrawer === 'settings' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="md:col-span-2 space-y-2 p-3 bg-slate-950/90 border border-cyan-500/30 rounded-lg">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-cyan-200">Gemini API · управление ключами</span>
+                <span className={apiKeyConfigured ? 'text-emerald-300' : 'text-amber-300'}>{apiKeyConfigured ? 'Ключ настроен' : 'Ключ не настроен'}</span>
+              </div>
+              <p className="text-[11px] text-slate-400">Вставьте один или несколько новых ключей, по одному в строке. Ключи не сохраняются в браузере и не возвращаются интерфейсу. Для настройки требуется подключённая защищённая сессия LIA.</p>
+              <form className="space-y-2" onSubmit={async (event) => {
+                event.preventDefault();
+                setGeminiKeyStatus('Проверка и подключение…');
+                try {
+                  const keys = geminiKeysInput.split(/[\\n,;]+/).map((value) => value.trim()).filter(Boolean);
+                  const response = await fetch('/api/core/gemini-keys', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ keys }),
+                  });
+                  const data = await response.json().catch(() => ({}));
+                  if (!response.ok) throw new Error(data.error || 'Не удалось сохранить ключи');
+                  setGeminiKeyStatus(`Подключено ключей: ${data.keyCount}. Доступны до перезапуска сервера.`);
+                  setGeminiKeysInput('');
+                } catch (error) {
+                  setGeminiKeyStatus(error instanceof Error ? error.message : 'Ошибка подключения');
+                }
+              }}>
+                <textarea value={geminiKeysInput} onChange={(event) => setGeminiKeysInput(event.target.value)} rows={2} autoComplete="off" spellCheck={false} placeholder="AIza… (не вставляйте ранее опубликованные ключи)" className="w-full min-w-0 px-3 py-2 bg-slate-900 border border-slate-700 rounded text-slate-100 text-[12px] font-mono" />
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <button type="submit" disabled={!geminiKeysInput.trim()} className="w-full sm:w-auto px-3 py-2 bg-cyan-500/20 border border-cyan-400/50 text-cyan-100 rounded disabled:opacity-40">ПОДКЛЮЧИТЬ КЛЮЧИ</button>
+                  <span className="text-[10px] text-slate-400" role="status">{geminiKeyStatus}</span>
+                </div>
+              </form>
+            </div>
             <div className="space-y-3 p-3 bg-slate-900/80 border border-slate-800 rounded-lg">
               <div className="flex items-center justify-between">
                 <span className="font-medium text-slate-100">Выбор модели Google Gemini</span>
@@ -905,6 +942,11 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                 </span>
               </div>
 
+              <div className="space-y-1.5 p-2.5 bg-slate-950/70 border border-slate-800 rounded-lg">
+                <div className="flex items-center justify-between gap-2"><span className="text-slate-200">{modelLoad.label}</span><span className="font-mono text-cyan-300">{modelLoad.progress}%</span></div>
+                <div className="h-1.5 overflow-hidden rounded bg-slate-800"><div className="h-full bg-cyan-400 transition-all duration-200" style={{ width: `${modelLoad.progress}%` }} /></div>
+                <div className="flex flex-wrap gap-2 pt-1"><button type="button" onClick={() => void yoloEngine.preload()} className="px-2.5 py-1.5 border border-cyan-500/40 text-cyan-200 rounded">Загрузить / повторить</button><span className="text-[10px] text-slate-500 self-center">Кэш браузера используется повторно, если доступен.</span></div>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className="flex items-center justify-between p-2.5 bg-slate-950/70 border border-slate-800 rounded-lg cursor-pointer">
                   <span>
