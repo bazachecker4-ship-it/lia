@@ -51,7 +51,7 @@ export async function getMemoryPromptContext(ownerId = 'primary'): Promise<strin
      ORDER BY updated_at DESC LIMIT 20`,
     [ownerId]
   );
-  return result.rows.map((row: { title: string; content: string }) => `- ${row.title}: ${row.content}`).join('\\n');
+  return result.rows.map((row: { title: string; content: string }) => `- ${row.title}: ${row.content}`).join('\n');
 }
 
 function requireCoreAuth(req: Request, res: Response, next: NextFunction) {
