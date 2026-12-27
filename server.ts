@@ -124,8 +124,10 @@ async function startServer() {
         return;
       }
 
+      const memoryContext = isCoreSessionAuthorized(req) ? await getMemoryPromptContext() : '';
       const result = await analyzeFrame({
         imageBase64,
+        memoryContext,
         mimeType,
         model,
         trackedObjectsSummary,
