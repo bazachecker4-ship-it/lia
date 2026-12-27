@@ -13,6 +13,7 @@ import {
   synthesizeSpeech,
   transcribeAudioOnly,
   rotateGeminiKey,
+  setRuntimeGeminiKeys,
 } from './server/geminiProxy.ts';
 import { sessionStore } from './server/sessionStore.ts';
 import { chatWithMiniCPM, chatWithOpenRouter, getMemoryPromptContext, isCoreSessionAuthorized, mountPersonalCore } from './server/personalCore.ts';
@@ -57,6 +58,22 @@ async function startServer() {
   app.put('/api/settings', (req, res) => {
     const updated = sessionStore.updateSettings(req.body || {});
     res.json({ settings: updated });
+  });
+
+  // Configure Gemini keys from the settings UI. Access is gated by the HttpOnly LIA session.
+  // Keys live only in server memory; they are never returned, logged, or written to disk.
+  app.post('/api/core/gemini-keys', (req, res) => {
+    if (!isCoreSessionAuthorized(req)) {
+      return res.status(401).json({ error: 'Сначала подключите защищённую сессию LIA в разделе «Память».' });
+    }
+    const raw = req.body?.keys;
+    const keys = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[;,\\s]+/) : [])
+      .filter((value): value is string => typeof value === 'string')
+      .map((value) => value.trim())
+      .filter((value) => value.length >= 20 && value.length <= 256);
+    if (!keys.length) return res.status(400).json({ error: 'Введите хотя бы один корректный API-ключ Gemini.' });
+    const count = setRuntimeGeminiKeys(keys);
+    return res.json({ ok: true, configured: true, keyCount: count, storage: 'runtime-memory' });
   });
 
   // Long-Term Memory API
