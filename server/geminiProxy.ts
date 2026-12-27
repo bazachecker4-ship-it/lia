@@ -25,6 +25,7 @@ import {
   validateSingleCommand,
 } from './commandValidator.ts';
 import { sessionStore } from './sessionStore.ts';
+import { getMemoryPromptContext, isCoreSessionAuthorized } from './personalCore.ts';
 
 function getApiKey(): string {
   return process.env.GEMINI_API_KEY || '';
@@ -206,6 +207,7 @@ export interface AnalyzeFrameInput {
   spatialSummary?: string;
   loadedModelsSummary?: string;
   recentChatSummary?: string;
+  memoryContext?: string;
 }
 
 export async function analyzeFrame(input: AnalyzeFrameInput): Promise<VisionAnalysisResult> {
@@ -233,6 +235,7 @@ export async function analyzeFrame(input: AnalyzeFrameInput): Promise<VisionAnal
     input.loadedModelsSummary ? `Загруженные 3D-модели пользователя: ${input.loadedModelsSummary}` : '',
     input.recentChatSummary ? `Контекст диалога: ${input.recentChatSummary}` : '',
     sessionStore.getMemoryPromptContext(),
+    input.memoryContext || '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -625,7 +628,8 @@ export function attachLiveWebSocketServer(httpServer: HttpServer) {
     let modelSpeechCooldownUntil = 0;
     let lastAudioReceivedTime = 0;
 
-    const memoryContext = sessionStore.getMemoryPromptContext();
+    const durableMemory = isCoreSessionAuthorized(req as unknown as import('express').Request) ? await getMemoryPromptContext() : '';
+    const memoryContext = [sessionStore.getMemoryPromptContext(), durableMemory].filter(Boolean).join('\n');
     const currentSettings = sessionStore.getSettings();
     const systemInstruction = `Ты — ультрабыстрый голосовой AI-ассистент NEXUS.
 Имя оператора: "${currentSettings.userName || 'Оператор'}".
