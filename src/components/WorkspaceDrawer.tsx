@@ -111,12 +111,16 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
   const [geminiKeyStatus, setGeminiKeyStatus] = React.useState('');
   const [modelLoad, setModelLoad] = React.useState({ progress: 0, label: 'Локальная модель ожидает запуска' });
   const [miniCpmReady, setMiniCpmReady] = React.useState<boolean | null>(null);
+  const [miniCpmEndpoint, setMiniCpmEndpoint] = React.useState<string | null>(null);
+  const [miniCpmHardware, setMiniCpmHardware] = React.useState<Record<string, string | number> | null>(null);
 
   React.useEffect(() => {
     memoryEngine.syncWithServer().then(() => setCoreConnected(memoryEngine.isDurableConnected()));
     fetch('/api/core/providers').then((response) => response.ok ? response.json() : null).then((data) => {
       const provider = data?.providers?.find((item: { id?: string; available?: boolean }) => item.id === 'minicpm-o');
       setMiniCpmReady(Boolean(provider?.available));
+      setMiniCpmEndpoint(typeof provider?.endpoint === 'string' ? provider.endpoint : null);
+      setMiniCpmHardware(provider?.hardware && typeof provider.hardware === 'object' ? provider.hardware : null);
     }).catch(() => setMiniCpmReady(false));
     return yoloEngine.subscribePreload((progress, label) => setModelLoad({ progress, label }));
   }, []);
@@ -768,8 +772,13 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                 <span className="font-medium text-violet-200">MiniCPM-o 4.5 · локальная модель на ПК</span>
                 <span className={miniCpmReady ? 'text-emerald-300' : 'text-amber-300'}>{miniCpmReady === null ? 'Проверка…' : miniCpmReady ? 'Endpoint подключён' : 'Endpoint не настроен'}</span>
               </div>
-              <p className="text-[11px] text-slate-400">Установка и скачивание выполняются на компьютере, не в браузере и не в BasicDeploy. Для LIA, запущенной на том же ПК, укажи MINICPM_BASE_URL=http://127.0.0.1:8081/v1 в серверном .env. Для облачной версии нужен защищённый частный туннель до ПК.</p>
-              <a href="https://github.com/bazachecker4-ship-it/lia/blob/feature/lia-personal-core-basicdeploy/docs/LOCAL_MINICPM_SETUP.md" target="_blank" rel="noreferrer" className="inline-flex px-3 py-2 border border-violet-400/40 text-violet-200 rounded text-[11px]">Инструкция по установке MiniCPM на Linux</a>
+              <p className="text-[11px] text-slate-400">При запуске локального агента модель автоматически проверяется и скачивается при отсутствии, оборудование определяется, параметры подбираются, затем создаётся защищённый публичный HTTPS-туннель и адрес регистрируется в LIA.</p>
+              {miniCpmEndpoint && <div className="rounded border border-emerald-500/30 bg-emerald-950/20 p-2 space-y-1">
+                <div className="text-emerald-300 text-[10px]">Публичный endpoint модели</div>
+                <a href={miniCpmEndpoint} target="_blank" rel="noreferrer" className="break-all text-cyan-200 underline">{miniCpmEndpoint}</a>
+                {miniCpmHardware && <div className="text-[10px] text-slate-400">Система: {String(miniCpmHardware.os || 'Linux')} · CPU: {String(miniCpmHardware.cpu_threads || '?')} потоков · RAM: {String(miniCpmHardware.ram_gib || '?')} ГБ · GPU: {String(miniCpmHardware.gpu || 'не обнаружена')} · VRAM: {String(miniCpmHardware.vram_mib || 0)} МБ · контекст: {String(miniCpmHardware.context_tokens || '?')}</div>}
+              </div>}
+              <a href="https://github.com/bazachecker4-ship-it/lia/blob/feature/lia-personal-core-basicdeploy/docs/LOCAL_MINICPM_SETUP.md" target="_blank" rel="noreferrer" className="inline-flex px-3 py-2 border border-violet-400/40 text-violet-200 rounded text-[11px]">Инструкция по автоматическому запуску MiniCPM на Linux</a>
               <span className="block text-[10px] text-slate-500">На Quadro 1000M с 2 ГБ VRAM полноценный realtime-режим не поддерживается; доступен только экспериментальный CPU-путь при достаточной RAM.</span>
             </div>
             <div className="space-y-3 p-3 bg-slate-900/80 border border-slate-800 rounded-lg">
