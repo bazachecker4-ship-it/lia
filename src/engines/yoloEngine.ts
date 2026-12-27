@@ -73,6 +73,9 @@ export class YoloEngine {
   private lastProcessTimestamp = 0;
   private isProcessing = false;
   private listeners = new Set<(state: YoloState) => void>();
+  private preloadPromise: Promise<boolean> | null = null;
+  private preloadProgress = 0;
+  private preloadListeners = new Set<(progress: number, label: string) => void>();
 
   constructor() {
     if (typeof document !== 'undefined') {
@@ -133,6 +136,43 @@ export class YoloEngine {
     this.notify();
   }
 
+  subscribePreload(listener: (progress: number, label: string) => void): () => void {
+    this.preloadListeners.add(listener);
+    listener(this.preloadProgress, this.preloadProgress >= 100 ? 'Локальная модель готова' : 'Ожидание загрузки локальной модели');
+    return () => this.preloadListeners.delete(listener);
+  }
+
+  private reportPreload(progress: number, label: string) {
+    this.preloadProgress = Math.max(0, Math.min(100, progress));
+    for (const listener of this.preloadListeners) listener(this.preloadProgress, label);
+  }
+
+  preload(): Promise<boolean> {
+    if (this.cocoModel) { this.reportPreload(100, 'Локальная модель уже в памяти'); return Promise.resolve(true); }
+    if (this.preloadPromise) return this.preloadPromise;
+    this.preloadPromise = (async () => {
+      this.reportPreload(5, 'Проверка локального хранилища');
+      try {
+        if (typeof navigator !== 'undefined' && navigator.storage?.persist) await navigator.storage.persist().catch(() => false);
+        this.reportPreload(18, 'Подготовка TensorFlow.js');
+        const tf = await import('@tensorflow/tfjs');
+        await tf.ready();
+        this.reportPreload(38, 'Загрузка локальной модели распознавания');
+        const model = await this.ensureModelLoaded();
+        if (!model) throw new Error('Локальная модель не загрузилась');
+        this.reportPreload(88, 'Прогрев модели');
+        const warmup = document.createElement('canvas'); warmup.width = 160; warmup.height = 120;
+        await model.detect(warmup, 1, 0.99).catch(() => []);
+        this.reportPreload(100, 'Локальная модель готова');
+        return true;
+      } catch {
+        this.reportPreload(0, 'Локальная модель недоступна, включён резервный режим');
+        this.preloadPromise = null;
+        return false;
+      }
+    })();
+    return this.preloadPromise;
+  }
   private notify() {
     const snapshot = this.getState();
     for (const listener of this.listeners) {
