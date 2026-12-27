@@ -12,6 +12,7 @@ import {
   MODEL_CATALOG,
   synthesizeSpeech,
   transcribeAudioOnly,
+  rotateGeminiKey,
 } from './server/geminiProxy.ts';
 import { sessionStore } from './server/sessionStore.ts';
 import { chatWithOpenRouter, getMemoryPromptContext, isCoreSessionAuthorized, mountPersonalCore } from './server/personalCore.ts';
@@ -240,6 +241,7 @@ async function startServer() {
       res.json(result);
     } catch (err) {
       const formatted = formatGeminiError(err);
+      if (formatted.status === 429 || formatted.status === 403) rotateGeminiKey();
       if ((formatted.status === 429 || formatted.status === 403 || formatted.status === 503) && process.env.OPENROUTER_API_KEY && !req.body?.audioBase64) {
         try {
           const result = await chatWithOpenRouter({
