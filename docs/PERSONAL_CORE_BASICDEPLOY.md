@@ -7,24 +7,24 @@ This branch adds a server-side Personal Core to the existing LIA application whi
 - Owner-scoped memory records with PostgreSQL full-text search.
 - Create, list, search and delete memory records; clear records for one owner.
 - Conversation index endpoints.
-- Provider capability registry for Gemini Live, OpenAI-compatible HTTP providers and remote MiniCPM-o.
+- Provider capability registry for Gemini Live, OpenAI-compatible HTTP providers, OpenRouter free-model routing and remote MiniCPM-o.
 - Server-side provider credentials; no provider key is exposed to browser code.
 - Health and capability endpoints.
 - BasicDeploy-compatible PORT=8080 and tsx production start command.
 
 ## Capability boundaries
 - Gemini Live remains the existing WebSocket realtime audio/video provider.
-- OpenAI-compatible and MiniCPM-o are HTTP chat adapters in this release. They do not claim Gemini Live full-duplex audio/video behavior.
+- OpenAI-compatible, OpenRouter and MiniCPM-o are HTTP chat adapters in this release. OpenRouter can provide text and image chat through the free-model router, but not Gemini Live full-duplex audio/video.
 - MiniCPM-o weights are not installed in this web container. Run inference on a separate GPU host and set MINICPM_BASE_URL.
 - Semantic vector retrieval/embeddings are not enabled yet; memory search currently uses PostgreSQL full-text search.
-- The existing browser memory engine still has its local-storage fallback. The new durable API is under /api/core/memory; the UI migration to authenticated durable memory is still required.
+- The browser memory engine now connects to authenticated PostgreSQL memory using an HttpOnly session cookie, migrates local notes on first connection, and supplies stored context to Gemini/OpenRouter chat. Local storage remains an offline fallback.
 
 ## Required environment
 BasicDeploy provides DATABASE_URL automatically.
 Set these secrets in the container environment before enabling Personal Core:
 - LIA_ACCESS_TOKEN: random high-entropy bearer token used by /api/core/memory and /api/core/conversations.
 - GEMINI_API_KEY: existing Gemini integration.
-- Optional OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL.
+- Optional OPENROUTER_API_KEY (uses openrouter/free by default; text and image chat fallback when Gemini is absent).\n- Optional OPENROUTER_BASE_URL, OPENROUTER_MODEL, OPENROUTER_SITE_URL.\n- Optional OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL.
 - Optional MINICPM_BASE_URL, MINICPM_API_KEY, MINICPM_MODEL.
 Generate the access token locally with: openssl rand -hex 32. Never commit real credentials to Git.
 
