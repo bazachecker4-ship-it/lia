@@ -263,7 +263,15 @@ export default function App() {
       setModelBoot({ progress, label });
       if (progress >= 100 || progress === 0 && label.includes('недоступна')) setModelBootDone(true);
     });
-    void yoloEngine.preload();
+    // Load the local model after the first paint, during an idle slice. This keeps camera/UI startup responsive.
+    const idleWindow = window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    let preloadIdleId: number | null = null;
+    let preloadTimerId: number | null = null;
+    if (idleWindow.requestIdleCallback) {
+      preloadIdleId = idleWindow.requestIdleCallback(() => void yoloEngine.preload(), { timeout: 2500 });
+    } else {
+      preloadTimerId = window.setTimeout(() => void yoloEngine.preload(), 900);
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -279,6 +287,8 @@ export default function App() {
 
     return () => {
       cancelAnimationFrame(rafId);
+      if (preloadIdleId !== null) idleWindow.cancelIdleCallback?.(preloadIdleId);
+      if (preloadTimerId !== null) window.clearTimeout(preloadTimerId);
       unsubMem();
       unsubBio();
       unsubYolo();
@@ -1200,7 +1210,7 @@ export default function App() {
       {stereoMode && <CardboardStereoView videoRef={videoRef} active={cameraActive} />}
 
       {!modelBootDone && modelBoot.progress > 0 && (
-        <div className="fixed top-14 left-3 z-[60] w-56 rounded-sm border border-cyan-400/30 bg-black/75 p-2 text-[9px] font-mono text-cyan-100 backdrop-blur-md pointer-events-none">
+        <div className="fixed top-[calc(3.5rem+env(safe-area-inset-top))] left-2 right-2 sm:left-3 sm:right-auto z-[60] w-auto sm:w-56 rounded-sm border border-cyan-400/30 bg-black/75 p-2 text-[10px] sm:text-[9px] font-mono text-cyan-100 backdrop-blur-md pointer-events-none">
           <div className="flex justify-between gap-2"><span>ЛОКАЛЬНОЕ ЗРЕНИЕ · COCO-SSD</span><span>{modelBoot.progress}%</span></div>
           <div className="mt-1 h-1 overflow-hidden bg-slate-800"><div className="h-full bg-cyan-400 transition-all duration-300" style={{ width: `${modelBoot.progress}%` }} /></div>
           <div className="mt-1 text-[8px] text-slate-300">{modelBoot.label}</div>
