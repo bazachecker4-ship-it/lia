@@ -8,6 +8,8 @@ interface TopHudBarProps {
   onToggleAi: () => void;
   onToggleXr: () => void;
   onRestartMedia: () => void;
+  onToggleStereo: () => void;
+  stereoMode: boolean;
 }
 
 export const TopHudBar: React.FC<TopHudBarProps> = ({
@@ -16,6 +18,8 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
   onToggleAi,
   onToggleXr,
   onRestartMedia,
+  onToggleStereo,
+  stereoMode,
 }) => {
   const {
     cameraActive,
@@ -155,6 +159,15 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
             </button>
           )}
 
+          <button
+            type="button"
+            onClick={onToggleStereo}
+            title="Режим Google Cardboard: стереоскопический экран"
+            className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded-xs font-pixel pixel-btn cursor-pointer ${stereoMode ? 'text-fuchsia-200 border-fuchsia-400/50 bg-fuchsia-950/40' : 'text-slate-400'}`}
+          >
+            <Glasses className="w-2.5 h-2.5 shrink-0" />
+            <span className="text-[6.5px]">{stereoMode ? '3D:ON' : '3D'}</span>
+          </button>
           <button
             type="button"
             onClick={onRestartMedia}
