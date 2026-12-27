@@ -115,12 +115,12 @@ export async function chatWithOpenRouter(input: {
   if (!apiKey) throw new Error('OPENROUTER_API_KEY не настроен.');
   const model = process.env.OPENROUTER_MODEL || 'openrouter/free';
   const context = [
-    input.memoryContext ? `Долговременная память пользователя:\\n${input.memoryContext}` : '',
+    input.memoryContext ? `Долговременная память пользователя:\n${input.memoryContext}` : '',
     input.trackedObjects?.length ? `Отслеживаемые объекты: ${JSON.stringify(input.trackedObjects).slice(0, 4000)}` : '',
     input.spatialCoords ? `Пространственные координаты: ${JSON.stringify(input.spatialCoords)}` : '',
     input.loadedModels?.length ? `Загруженные 3D-модели: ${JSON.stringify(input.loadedModels).slice(0, 2000)}` : '',
-  ].filter(Boolean).join('\\n');
-  const userText = `${context ? context + '\\n\\n' : ''}${input.message}`;
+  ].filter(Boolean).join('\n');
+  const userText = `${context ? context + '\n\n' : ''}${input.message}`;
   const userContent = input.imageBase64
     ? [
         { type: 'text', text: userText },
@@ -132,7 +132,7 @@ export async function chatWithOpenRouter(input: {
     ...(input.history || []).slice(-10).map((item) => ({ role: item.role, content: item.text.slice(0, 4000) })),
     { role: 'user', content: userContent },
   ];
-  const response = await fetch(`${(process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\\/$/, '')}/chat/completions`, {
+  const response = await fetch(`${(process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '')}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
