@@ -21,7 +21,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 read_env_value() {
   local key="$1" file="$2" value
   [[ -r "$file" ]] || return 0
-  value="$(grep -m1 -E "^$key=" "$file" "$2" 2>/dev/null | cut -d= -f2- || true)"
+  value="$(grep -m1 -E "^$key=" "$file" 2>/dev/null | cut -d= -f2- || true)"
   value="${value%$'\r'}"
   if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then value="${value:1:${#value}-2}"; fi
   printf '%s' "$value"
@@ -124,7 +124,7 @@ if [[ "${1:-}" == "--install-service" ]]; then
   exit 0
 fi
 
-for cmd in curl awk sed grep df; do have "$cmd" || fail "Missing command: $cmd"; done
+for cmd in curl awk sed grep df openssl; do have "$cmd" || fail "Missing command: $cmd"; done
 
 ENV_FILE="${LIA_ENV_FILE:-$REPO_ROOT/.env}"
 LIA_PUBLIC_URL="${LIA_PUBLIC_URL:-$(read_env_value LIA_PUBLIC_URL "$ENV_FILE")}"
