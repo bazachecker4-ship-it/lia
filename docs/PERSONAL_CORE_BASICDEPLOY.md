@@ -54,8 +54,17 @@ The BasicDeploy Free account currently associated with this workspace has three 
 
 - Browser-side COCO-SSD is loaded and warmed at application startup. The UI reports model preparation progress; model assets are reused from the browser HTTP cache when available.
 - Local object tracking remains active independently of cloud calls and updates HUD markers at the device-adaptive inference cadence.
-- If `MINICPM_BASE_URL` is configured and `LIA_LOCAL_MODEL_FIRST` is not set to `false`, text/image chat and camera analysis are routed to that local/self-hosted OpenAI-compatible MiniCPM endpoint before Gemini.
+- If `MINICPM_BASE_URL` is configured and `LIA_LOCAL_MODEL_FIRST` is not set to `false`, text/image chat and camera analysis are routed to that OpenAI-compatible MiniCPM endpoint before Gemini. For a PC-local deployment, use the installer and instructions in [LOCAL_MINICPM_SETUP.md](./LOCAL_MINICPM_SETUP.md). The endpoint must be reachable from the LIA backend; `127.0.0.1` works only when LIA backend and llama-server run on the same machine.
 - Gemini Live remains on `gemini-4-live`, the legacy BidiGenerateContent model retained for Free-tier projects. A comma/semicolon-separated `GEMINI_API_KEYS` pool is tried on Live session startup; quota/auth errors rotate the active key. Only newly rotated keys should be configured.
 - `openrouter/free` is used only as an optional free-model HTTP fallback. It does not provide Gemini Live duplex audio.
 - Cardboard mode renders separate left/right eye canvases. Object, OCR and HUD labels receive depth-dependent parallax and distance-based sizing. With a single camera, depth is an approximate monocular prior unless an external calibrated depth source is supplied; it is not true measured stereo depth and should not be used for physical measurements.
 - BasicDeploy Free has no GPU allocation suitable for MiniCPM-o 4.5. The MiniCPM endpoint must run on a separate GPU host or on a capable local machine reachable from the deployed server.
+
+
+## Local PC MiniCPM-o bootstrap
+
+- Linux installer: `bash scripts/install-minicpm-o.sh --check-only`, then `bash scripts/install-minicpm-o.sh` if hardware passes the checks.
+- It builds llama.cpp and downloads the official MiniCPM-o 4.5 Q4_K_M language GGUF plus F16 vision projector.
+- The script does not install drivers or expose the inference server publicly. It binds the local llama-server to 127.0.0.1.
+- The llama.cpp OpenAI-compatible endpoint provides a local text/image path; it is not the native full-duplex audio/video runtime.
+- Hardware checks and limitations are documented in [LOCAL_MINICPM_SETUP.md](./LOCAL_MINICPM_SETUP.md).
