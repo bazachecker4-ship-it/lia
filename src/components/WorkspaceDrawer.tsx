@@ -103,6 +103,9 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
   const [memVal, setMemVal] = React.useState('');
   const [memCat, setMemCat] = React.useState<MemoryCategory>('fact');
   const [editingName, setEditingName] = React.useState('');
+  const [coreToken, setCoreToken] = React.useState('');
+  const [coreConnected, setCoreConnected] = React.useState(memoryEngine.isDurableConnected());
+  const [coreError, setCoreError] = React.useState('');
 
   if (!activeDrawer || hudCollapsed) return null;
 
@@ -970,6 +973,59 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                 </span>
               </div>
 
+              {/* Durable memory session */}
+              <div className="p-2.5 bg-slate-950/70 border border-slate-800 rounded-lg space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-200 text-[10px]">Постоянная память PostgreSQL</span>
+                  <span className={`text-[9px] font-mono ${coreConnected ? 'text-emerald-300' : 'text-amber-300'}`}>
+                    {coreConnected ? '● ПОДКЛЮЧЕНА' : '○ ЛОКАЛЬНЫЙ РЕЖИМ'}
+                  </span>
+                </div>
+                {coreConnected ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await memoryEngine.disconnect();
+                      setCoreConnected(false);
+                      setCoreError('');
+                    }}
+                    className="w-full px-2 py-1.5 text-[9px] font-pixel pixel-btn text-rose-300 cursor-pointer"
+                  >
+                    ОТКЛЮЧИТЬ СЕССИЮ
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="password"
+                      value={coreToken}
+                      onChange={(e) => setCoreToken(e.target.value)}
+                      placeholder="Ключ доступа LIA"
+                      autoComplete="current-password"
+                      className="flex-1 min-w-0 px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-100 text-[10px]"
+                    />
+                    <button
+                      type="button"
+                      disabled={!coreToken.trim()}
+                      onClick={async () => {
+                        try {
+                          await memoryEngine.connect(coreToken);
+                          setCoreConnected(true);
+                          setCoreToken('');
+                          setCoreError('');
+                        } catch (error) {
+                          setCoreError(error instanceof Error ? error.message : 'Ошибка подключения');
+                        }
+                      }}
+                      className="px-2 py-1 text-[9px] font-pixel pixel-btn text-cyan-300 disabled:opacity-40 cursor-pointer"
+                    >
+                      ПОДКЛЮЧИТЬ
+                    </button>
+                  </div>
+                )}
+                {coreError && <p className="text-[9px] text-rose-300">{coreError}</p>}
+                <p className="text-[9px] text-slate-500">Ключ передаётся по HTTPS и хранится в HttpOnly cookie, не в localStorage.</p>
+              </div>
+
               {/* Operator Name Edit */}
               <div className="p-2.5 bg-slate-950/70 border border-slate-800 rounded-lg space-y-1.5">
                 <span className="text-slate-400 text-[10px] block">Имя авторизованного оператора:</span>
@@ -1102,7 +1158,7 @@ export const WorkspaceDrawer: React.FC<WorkspaceDrawerProps> = ({
                     type="text"
                     value={memKey}
                     onChange={(e) => setMemKey(e.target.value)}
-                    placeholder="Ключ (напр. Пароль стенда)..."
+                    placeholder="Название факта или настройки..."
                     className="col-span-2 px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-100 text-[10px]"
                   />
                 </div>
