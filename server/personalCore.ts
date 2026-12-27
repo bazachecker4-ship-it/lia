@@ -12,12 +12,13 @@ const pool = process.env.DATABASE_URL
     })
   : null;
 
-type ProviderId = 'gemini-live' | 'openai-compatible' | 'minicpm-o';
+type ProviderId = 'gemini-live' | 'openai-compatible' | 'openrouter' | 'minicpm-o';
 type MemoryKind = 'profile' | 'fact' | 'preference' | 'episode' | 'procedure';
 
 const providerCatalog = [
   { id: 'gemini-live', label: 'Gemini Live', transport: 'websocket', realtimeAudio: true, vision: true, available: Boolean(process.env.GEMINI_API_KEY), note: 'Существующий realtime-провайдер LIA; сохраняется без изменений.' },
   { id: 'openai-compatible', label: 'OpenAI-compatible', transport: 'http', realtimeAudio: false, vision: true, available: Boolean(process.env.OPENAI_API_KEY && process.env.OPENAI_BASE_URL), note: 'Текст и изображения через совместимый Chat Completions API.' },
+  { id: 'openrouter', label: 'OpenRouter', transport: 'http', realtimeAudio: false, vision: true, available: Boolean(process.env.OPENROUTER_API_KEY), note: 'Каталог моделей OpenRouter; требуется OPENROUTER_API_KEY и выбранная модель.' },
   { id: 'minicpm-o', label: 'MiniCPM-o 4.5', transport: 'http', realtimeAudio: false, vision: true, available: Boolean(process.env.MINICPM_BASE_URL), note: 'Удалённый inference endpoint. Не запускается внутри веб-контейнера.' },
 ] as const;
 
@@ -140,14 +141,14 @@ export function mountPersonalCore(app: Express) {
     const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 12000) : '';
     if (!message) return res.status(400).json({ error: 'Передайте непустое message.' });
     if (provider === 'gemini-live') return res.status(409).json({ error: 'Gemini Live использует существующий WebSocket /api/live. Этот endpoint предназначен для HTTP-провайдеров.' });
-    const base = provider === 'minicpm-o' ? process.env.MINICPM_BASE_URL : process.env.OPENAI_BASE_URL;
-    const key = provider === 'minicpm-o' ? process.env.MINICPM_API_KEY : process.env.OPENAI_API_KEY;
-    const model = provider === 'minicpm-o' ? (process.env.MINICPM_MODEL || 'MiniCPM-o-4_5') : (process.env.OPENAI_MODEL || 'gpt-4o-mini');
+    const base = provider === 'minicpm-o' ? process.env.MINICPM_BASE_URL : provider === 'openrouter' ? (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1') : process.env.OPENAI_BASE_URL;
+    const key = provider === 'minicpm-o' ? process.env.MINICPM_API_KEY : provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : process.env.OPENAI_API_KEY;
+    const model = provider === 'minicpm-o' ? (process.env.MINICPM_MODEL || 'MiniCPM-o-4_5') : provider === 'openrouter' ? (process.env.OPENROUTER_MODEL || 'openrouter/auto') : (process.env.OPENAI_MODEL || 'gpt-4o-mini');
     if (!base) return res.status(503).json({ error: `Провайдер ${provider} не настроен.` });
     try {
       const response = await fetch(`${base.replace(/\/$/, '')}/chat/completions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+        headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}), ...(provider === 'openrouter' ? { 'HTTP-Referer': process.env.OPENROUTER_SITE_URL || 'https://tdcx5ow4.basicdeploy.com', 'X-Title': 'LIA Personal Assistant' } : {}) },
         body: JSON.stringify({
           model,
           messages: [
