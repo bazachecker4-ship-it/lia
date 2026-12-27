@@ -154,6 +154,54 @@ export async function chatWithOpenRouter(input: {
   };
 }
 
+export async function chatWithMiniCPM(input: {
+  message: string;
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  imageBase64?: string;
+  memoryContext?: string;
+  trackedObjects?: unknown[];
+  spatialCoords?: unknown;
+  loadedModels?: unknown[];
+}) {
+  const base = process.env.MINICPM_BASE_URL;
+  if (!base) throw new Error('MINICPM_BASE_URL не настроен.');
+  const key = process.env.MINICPM_API_KEY;
+  const model = process.env.MINICPM_MODEL || 'MiniCPM-o-4_5';
+  const context = [
+    input.memoryContext ? `Долговременная память пользователя:\n${input.memoryContext}` : '',
+    input.trackedObjects?.length ? `Объекты в кадре: ${JSON.stringify(input.trackedObjects).slice(0, 4000)}` : '',
+    input.spatialCoords ? `Пространственные координаты: ${JSON.stringify(input.spatialCoords)}` : '',
+    input.loadedModels?.length ? `3D-сцена: ${JSON.stringify(input.loadedModels).slice(0, 2000)}` : '',
+  ].filter(Boolean).join('\n');
+  const userText = `${context ? context + '\n\n' : ''}${input.message}`;
+  const content = input.imageBase64 ? [
+    { type: 'text', text: userText },
+    { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${input.imageBase64}` } },
+  ] : userText;
+  const response = await fetch(`${base.replace(/\/$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: 'Ты LIA, локальный мультимодальный помощник. Отвечай по-русски, кратко и точно. Используй долговременную память как контекст, не выдумывай данные сенсоров.' },
+        ...(input.history || []).slice(-10).map((item) => ({ role: item.role, content: item.text.slice(0, 4000) })),
+        { role: 'user', content },
+      ],
+      temperature: 0.35,
+    }),
+    signal: AbortSignal.timeout(90_000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error?.message || data?.error || `MiniCPM вернул HTTP ${response.status}`);
+  const text = data?.choices?.[0]?.message?.content;
+  return {
+    text: typeof text === 'string' ? text : Array.isArray(text) ? text.map((part: { text?: string }) => part.text || '').join('') : '',
+    commands: [],
+    modelUsed: data?.model || model,
+    provider: 'minicpm-o',
+  };
+}
 export function mountPersonalCore(app: Express) {
   app.get('/api/core/session', (req, res) => {
     res.json({ authenticated: authorized(req) });
