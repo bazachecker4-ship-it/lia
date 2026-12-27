@@ -14,7 +14,7 @@ import {
   transcribeAudioOnly,
 } from './server/geminiProxy.ts';
 import { sessionStore } from './server/sessionStore.ts';
-import { getMemoryPromptContext, isCoreSessionAuthorized, mountPersonalCore } from './server/personalCore.ts';
+import { chatWithOpenRouter, getMemoryPromptContext, isCoreSessionAuthorized, mountPersonalCore } from './server/personalCore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -161,6 +161,25 @@ async function startServer() {
       }
 
       const memoryContext = isCoreSessionAuthorized(req) ? await getMemoryPromptContext() : '';
+      if (!isApiKeyConfigured() && process.env.OPENROUTER_API_KEY) {
+        if (audioBase64) {
+          res.status(503).json({ error: 'Для голосового режима требуется GEMINI_API_KEY или отдельный сервис распознавания речи. OpenRouter подключён для текста и изображений.' });
+          return;
+        }
+        const memoryContext = isCoreSessionAuthorized(req) ? await getMemoryPromptContext() : '';
+        const result = await chatWithOpenRouter({
+          message: typeof message === 'string' ? message : '',
+          history,
+          imageBase64,
+          memoryContext,
+          trackedObjects,
+          spatialCoords,
+          loadedModels,
+        });
+        res.json({ ...result, transcript: undefined });
+        return;
+      }
+
       const result = await chatWithContext({
         message: typeof message === 'string' ? message : '',
         memoryContext,
