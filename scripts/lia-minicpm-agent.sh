@@ -57,11 +57,12 @@ install_model_if_missing() {
 }
 
 detect_hardware() {
-  local ram_kb cpu_threads disk_gb gpu_name vram_mb os_name ctx threads gpu_layers
+  local ram_kb cpu_threads disk_gb cpu_name gpu_name vram_mb os_name ctx threads gpu_layers
   ram_kb="$(awk '/MemTotal:/ {print $2}' /proc/meminfo)"
   cpu_threads="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)"
   disk_gb="$(df -Pk "$HOME" | awk 'NR==2 {printf "%d", $4/1024/1024}')"
   os_name="$(. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-Linux}")"
+  cpu_name="$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | xargs || echo unknown)"
   gpu_name="none"; vram_mb=0
   if have nvidia-smi; then
     local line
@@ -88,7 +89,10 @@ detect_hardware() {
   fi
   gpu_layers=0
   if (( vram_mb >= 12288 )); then gpu_layers=99; fi
-  SYSTEM_JSON="$(printf '{"os":"%s","cpu_threads":%s,"ram_gib":%.1f,"free_disk_gib":%s,"gpu":"%s","vram_mib":%s,"context_tokens":%s,"threads":%s,"gpu_layers":%s}'     "$(printf '%s' "$os_name" | sed 's/["\\]/\\&/g')" "$cpu_threads"     "$(awk -v k="$ram_kb" 'BEGIN {printf "%.1f",k/1024/1024}')" "$disk_gb"     "$(printf '%s' "$gpu_name" | sed 's/["\\]/\\&/g')" "$vram_mb" "$ctx" "$threads" "$gpu_layers")"
+  SYSTEM_JSON="$(printf '{"os":"%s","cpu":"%s","cpu_threads":%s,"ram_gib":%.1f,"free_disk_gib":%s,"gpu":"%s","vram_mib":%s,"context_tokens":%s,"threads":%s,"gpu_layers":%s}' \
+    "$(printf '%s' "$os_name" | sed 's/["\\]/\\&/g')" "$(printf '%s' "$cpu_name" | sed 's/["\\]/\\&/g')" "$cpu_threads" \
+    "$(awk -v k="$ram_kb" 'BEGIN {printf "%.1f",k/1024/1024}')" "$disk_gb" \
+    "$(printf '%s' "$gpu_name" | sed 's/["\\]/\\&/g')" "$vram_mb" "$ctx" "$threads" "$gpu_layers")"
   export SYSTEM_JSON MODEL_CTX="$ctx" MODEL_THREADS="$threads" MODEL_GPU_LAYERS="$gpu_layers"
   log "Detected system: $SYSTEM_JSON"
   if (( vram_mb < 12288 )); then log "GPU offload disabled; CPU inference selected. This is likely slow on low-memory machines."; fi
