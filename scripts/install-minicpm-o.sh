@@ -106,7 +106,14 @@ else
   git -C "$LLAMA_DIR" pull --ff-only
 fi
 
-cmake -S "$LLAMA_DIR" -B "$LLAMA_DIR/build" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON
+BUILD_FLAGS=(-DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON)
+if have nvidia-smi && have nvcc; then
+  echo "CUDA toolkit detected; enabling llama.cpp CUDA backend."
+  BUILD_FLAGS+=(-DGGML_CUDA=ON)
+else
+  echo "CUDA toolkit not detected; building CPU backend."
+fi
+cmake -S "$LLAMA_DIR" -B "$LLAMA_DIR/build" "${BUILD_FLAGS[@]}"
 cmake --build "$LLAMA_DIR/build" --config Release --target llama-server -j "${LIA_BUILD_JOBS:-2}"
 
 VENV="$ROOT/hf-venv"
