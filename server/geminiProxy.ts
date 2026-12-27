@@ -376,6 +376,7 @@ export async function analyzeFrame(input: AnalyzeFrameInput): Promise<VisionAnal
 
 export interface ChatContextInput {
   message: string;
+  memoryContext?: string;
   model?: GeminiModelId;
   imageBase64?: string;
   audioBase64?: string;
@@ -441,7 +442,8 @@ export async function chatWithContext(input: ChatContextInput): Promise<{
 Ты одновременно видишь видеопоток с камеры, слышишь пользователя, знаешь историю диалога, отслеживаемые объекты, пространственные координаты и загруженные 3D-модели.
 Отвечай кратко, по делу и естественно для живого диалога на русском языке.
 Если полезно визуально указать на объект, показать характеристики, поставить аннотацию или предложить/разместить 3D-модель поверх реального объекта — вызывай инструмент dispatch_hud_command.
-Никогда не выдумывай объекты, если их нет на кадре или в списке trackedObjects.`;
+Никогда не выдумывай объекты, если их нет на кадре или в списке trackedObjects.
+Если предоставлен блок долговременной памяти, используй его как сохранённый контекст пользователя, но не считай его подтверждением текущей обстановки. Не раскрывай содержимое памяти без необходимости.` + (input.memoryContext ? `\n\nДолговременная память пользователя:\n${input.memoryContext}` : '');
 
   const contents: Array<Record<string, unknown>> = [];
 
