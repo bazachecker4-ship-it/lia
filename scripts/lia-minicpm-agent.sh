@@ -88,7 +88,7 @@ detect_hardware() {
   else ctx=1024
   fi
   gpu_layers=0
-  if (( vram_mb >= 12288 )); then gpu_layers=99; fi
+  if (( vram_mb >= 12288 )) && have nvidia-smi && have nvcc; then gpu_layers=99; fi
   SYSTEM_JSON="$(printf '{"os":"%s","cpu":"%s","cpu_threads":%s,"ram_gib":%.1f,"free_disk_gib":%s,"gpu":"%s","vram_mib":%s,"context_tokens":%s,"threads":%s,"gpu_layers":%s}' \
     "$(printf '%s' "$os_name" | sed 's/["\\]/\\&/g')" "$(printf '%s' "$cpu_name" | sed 's/["\\]/\\&/g')" "$cpu_threads" \
     "$(awk -v k="$ram_kb" 'BEGIN {printf "%.1f",k/1024/1024}')" "$disk_gb" \
