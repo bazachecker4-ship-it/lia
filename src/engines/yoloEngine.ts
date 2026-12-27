@@ -74,6 +74,7 @@ export class YoloEngine {
   private isProcessing = false;
   private listeners = new Set<(state: YoloState) => void>();
   private preloadPromise: Promise<boolean> | null = null;
+  private modelLoadPromise: Promise<CocoModel | null> | null = null;
   private preloadProgress = 0;
   private preloadListeners = new Set<(progress: number, label: string) => void>();
 
@@ -150,12 +151,14 @@ export class YoloEngine {
   preload(): Promise<boolean> {
     if (this.cocoModel) { this.reportPreload(100, 'Локальная модель уже в памяти'); return Promise.resolve(true); }
     if (this.preloadPromise) return this.preloadPromise;
+    this.modelLoadFailed = false;
     this.preloadPromise = (async () => {
       this.reportPreload(5, 'Проверка локального хранилища');
       try {
         if (typeof navigator !== 'undefined' && navigator.storage?.persist) await navigator.storage.persist().catch(() => false);
         this.reportPreload(18, 'Подготовка TensorFlow.js');
         const tf = await import('@tensorflow/tfjs');
+        try { await tf.setBackend('webgl'); } catch { await tf.setBackend('cpu'); }
         await tf.ready();
         this.reportPreload(38, 'Загрузка локальной модели распознавания');
         const model = await this.ensureModelLoaded();
@@ -182,26 +185,36 @@ export class YoloEngine {
 
   private async ensureModelLoaded(): Promise<CocoModel | null> {
     if (this.cocoModel) return this.cocoModel;
-    if (this.isLoadingModel || this.modelLoadFailed) return null;
+    // All callers (background preload and live frame loop) share one load promise.
+    // Previously a frame arriving during preload received null and detection silently stalled.
+    if (this.modelLoadPromise) return this.modelLoadPromise;
+    if (this.modelLoadFailed) return null;
 
     this.isLoadingModel = true;
     const targetBase: 'lite_mobilenet_v2' | 'mobilenet_v2' =
       this.state.model === 'yolo-v8-nano' ? 'mobilenet_v2' : 'lite_mobilenet_v2';
 
-    try {
-      const tf = await import('@tensorflow/tfjs');
-      await tf.ready();
-      const cocoSsd = await import('@tensorflow-models/coco-ssd');
-      const model = await cocoSsd.load({ base: targetBase });
-      this.cocoModel = model as unknown as CocoModel;
-      this.loadedBase = targetBase;
-      return this.cocoModel;
-    } catch {
-      this.modelLoadFailed = true;
-      return null;
-    } finally {
-      this.isLoadingModel = false;
-    }
+    this.modelLoadPromise = (async () => {
+      try {
+        const tf = await import('@tensorflow/tfjs');
+        try { await tf.setBackend('webgl'); } catch { await tf.setBackend('cpu'); }
+        await tf.ready();
+        const cocoSsd = await import('@tensorflow-models/coco-ssd');
+        const model = await cocoSsd.load({ base: targetBase });
+        this.cocoModel = model as unknown as CocoModel;
+        this.loadedBase = targetBase;
+        this.modelLoadFailed = false;
+        return this.cocoModel;
+      } catch (error) {
+        this.modelLoadFailed = true;
+        console.warn('[LIA local vision] model load failed:', error);
+        return null;
+      } finally {
+        this.isLoadingModel = false;
+        this.modelLoadPromise = null;
+      }
+    })();
+    return this.modelLoadPromise;
   }
 
   private smoothMatches(incoming: YoloDetectedObject[]): YoloDetectedObject[] {
