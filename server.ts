@@ -14,13 +14,14 @@ import {
   transcribeAudioOnly,
 } from './server/geminiProxy.ts';
 import { sessionStore } from './server/sessionStore.ts';
+import { getMemoryPromptContext, isCoreSessionAuthorized, mountPersonalCore } from './server/personalCore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT = Number(process.env.PORT) || 8080;
 
   app.set('trust proxy', true);
   app.use((_req, res, next) => {
@@ -28,6 +29,7 @@ async function startServer() {
     next();
   });
   app.use(express.json({ limit: '12mb' }));
+  mountPersonalCore(app);
 
   // Health & AI capability status (never exposes actual API key)
   app.get('/api/health', (_req, res) => {
@@ -57,21 +59,25 @@ async function startServer() {
   });
 
   // Long-Term Memory API
-  app.get('/api/memory', (_req, res) => {
+  app.get('/api/memory', (req, res) => {
+    if (!isCoreSessionAuthorized(req)) return res.status(401).json({ error: 'Требуется подключение к постоянной памяти.' });
     res.json({ entries: sessionStore.listMemory() });
   });
 
   app.post('/api/memory', (req, res) => {
+    if (!isCoreSessionAuthorized(req)) return res.status(401).json({ error: 'Требуется подключение к постоянной памяти.' });
     const entry = sessionStore.addMemory(req.body || {});
     res.status(201).json({ entry });
   });
 
   app.delete('/api/memory/:id', (req, res) => {
+    if (!isCoreSessionAuthorized(req)) return res.status(401).json({ error: 'Требуется подключение к постоянной памяти.' });
     const ok = sessionStore.deleteMemory(req.params.id);
     res.json({ ok });
   });
 
-  app.delete('/api/memory', (_req, res) => {
+  app.delete('/api/memory', (req, res) => {
+    if (!isCoreSessionAuthorized(req)) return res.status(401).json({ error: 'Требуется подключение к постоянной памяти.' });
     sessionStore.clearMemory();
     res.json({ ok: true });
   });
@@ -154,8 +160,10 @@ async function startServer() {
         return;
       }
 
+      const memoryContext = isCoreSessionAuthorized(req) ? await getMemoryPromptContext() : '';
       const result = await chatWithContext({
         message: typeof message === 'string' ? message : '',
+        memoryContext,
         model,
         imageBase64,
         audioBase64,
