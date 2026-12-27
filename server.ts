@@ -15,7 +15,7 @@ import {
   rotateGeminiKey,
 } from './server/geminiProxy.ts';
 import { sessionStore } from './server/sessionStore.ts';
-import { chatWithOpenRouter, getMemoryPromptContext, isCoreSessionAuthorized, mountPersonalCore } from './server/personalCore.ts';
+import { chatWithMiniCPM, chatWithOpenRouter, getMemoryPromptContext, isCoreSessionAuthorized, mountPersonalCore } from './server/personalCore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -125,14 +125,16 @@ async function startServer() {
         return;
       }
 
-      if (!isApiKeyConfigured() && process.env.OPENROUTER_API_KEY) {
+      const preferLocalModel = Boolean(process.env.MINICPM_BASE_URL) && process.env.LIA_LOCAL_MODEL_FIRST !== 'false';
+      if (preferLocalModel || (!isApiKeyConfigured() && process.env.OPENROUTER_API_KEY)) {
         const startedAt = Date.now();
         const memoryContext = isCoreSessionAuthorized(req) ? await getMemoryPromptContext() : '';
-        const vision = await chatWithOpenRouter({
+        const visionInput = {
           message: 'Проанализируй изображение с камеры. Верни только JSON без Markdown с полями sceneSummary (строка), environmentType (строка), attentionPrompt (строка), detectedActions (массив строк), gestures (массив строк), objects (массив объектов с label, category, confidence, description и bbox{x,y,width,height} в диапазоне 0..1), ocrBlocks (массив объектов с text, confidence и bbox{x,y,width,height}). Не добавляй объекты, которых точно не видно. Указывай только уверенность от 0.70.',
           imageBase64,
           memoryContext,
-        });
+        };
+        const vision = preferLocalModel ? await chatWithMiniCPM(visionInput) : await chatWithOpenRouter(visionInput);
         let parsed: any = {};
         try {
           const raw = vision.text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
@@ -206,6 +208,19 @@ async function startServer() {
       }
 
       const memoryContext = isCoreSessionAuthorized(req) ? await getMemoryPromptContext() : '';
+      if (process.env.MINICPM_BASE_URL && process.env.LIA_LOCAL_MODEL_FIRST !== 'false' && !audioBase64) {
+        const result = await chatWithMiniCPM({
+          message: typeof message === 'string' ? message : '',
+          history,
+          imageBase64,
+          memoryContext,
+          trackedObjects,
+          spatialCoords,
+          loadedModels,
+        });
+        res.json({ ...result, transcript: undefined });
+        return;
+      }
       if (!isApiKeyConfigured() && process.env.OPENROUTER_API_KEY) {
         if (audioBase64) {
           res.status(503).json({ error: 'Для голосового режима требуется GEMINI_API_KEY или отдельный сервис распознавания речи. OpenRouter подключён для текста и изображений.' });
