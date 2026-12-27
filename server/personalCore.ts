@@ -21,13 +21,37 @@ const providerCatalog = [
   { id: 'minicpm-o', label: 'MiniCPM-o 4.5', transport: 'http', realtimeAudio: false, vision: true, available: Boolean(process.env.MINICPM_BASE_URL), note: 'Удалённый inference endpoint. Не запускается внутри веб-контейнера.' },
 ] as const;
 
+function suppliedSessionToken(req: Request): string {
+  const bearer = (req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+  if (bearer) return bearer;
+  const cookie = req.headers.cookie || '';
+  const match = cookie.match(/(?:^|;\\s*)lia_session=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
 function authorized(req: Request): boolean {
   const expected = process.env.LIA_ACCESS_TOKEN;
   if (!expected) return false;
-  const supplied = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const supplied = suppliedSessionToken(req);
   const a = Buffer.from(expected);
   const b = Buffer.from(supplied);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function isCoreSessionAuthorized(req: Request): boolean {
+  return authorized(req);
+}
+
+export async function getMemoryPromptContext(ownerId = 'primary'): Promise<string> {
+  if (!pool) return '';
+  await ready();
+  const result = await pool.query(
+    `SELECT title, content FROM lia_memory
+     WHERE owner_id = $1 AND (expires_at IS NULL OR expires_at > NOW())
+     ORDER BY updated_at DESC LIMIT 20`,
+    [ownerId]
+  );
+  return result.rows.map((row: { title: string; content: string }) => `- ${row.title}: ${row.content}`).join('\\n');
 }
 
 function requireCoreAuth(req: Request, res: Response, next: NextFunction) {
@@ -78,6 +102,27 @@ function owner(req: Request) {
 }
 
 export function mountPersonalCore(app: Express) {
+  app.get('/api/core/session', (req, res) => {
+    res.json({ authenticated: authorized(req) });
+  });
+
+  app.post('/api/core/session', (req, res) => {
+    const expected = process.env.LIA_ACCESS_TOKEN || '';
+    const supplied = typeof req.body?.token === 'string' ? req.body.token : '';
+    const a = Buffer.from(expected);
+    const b = Buffer.from(supplied);
+    if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+      return res.status(401).json({ error: 'Неверный ключ доступа.' });
+    }
+    res.setHeader('Set-Cookie', `lia_session=${encodeURIComponent(expected)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000`);
+    return res.json({ authenticated: true });
+  });
+
+  app.delete('/api/core/session', (_req, res) => {
+    res.setHeader('Set-Cookie', 'lia_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
+    res.json({ authenticated: false });
+  });
+
   app.get('/api/core/status', (_req, res) => {
     res.json({
       ok: true,
